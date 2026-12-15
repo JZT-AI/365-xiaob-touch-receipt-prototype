@@ -10392,7 +10392,7 @@ function App() {
 type TouchChannel = 'App Push' | '站内信';
 type TouchQuality = 'complete' | 'history' | 'pending' | 'coverage' | 'outage';
 type TouchSend = { identity: string; message: string; outcome: 'success' | 'failed' | 'unknown'; visibility?: 'hidden' | 'deleted' | 'inactive' };
-type TouchEvent = { message: string; identity?: string; kind: 'click' | 'exposure' | 'auto-read' | 'pv' | 'preload' | 'unavailable'; occurred: string; received: string; device?: string };
+type TouchEvent = { message: string; identity?: string; kind: 'click' | 'exposure' | 'auto-read' | 'pv' | 'preload' | 'unavailable'; occurred: string; received: string; device?: string; source?: 'late-sample' };
 type TouchGroup = { id: string; city?: string; logical?: TouchGroup[]; sentAt: string; cutoff?: string; updated?: string; quality: TouchQuality; sends: TouchSend[]; events: TouchEvent[] };
 type TouchFilter = { batch: string; from: string; to: string };
 
@@ -10401,6 +10401,7 @@ const touchFilters = new Map<string, { draft: TouchFilter; applied: TouchFilter 
 const touchManual = new Map<string, TouchGroup[]>();
 const touchAuto = new Map<string, TouchGroup[]>();
 const touchDate = '2026-12-15';
+const touchRealtimeLabel = '实时统计，数据随回执更新';
 const touchNoAccess = '暂无该任务的查看权限';
 const touchScope = { allowed: true, city: '' };
 const touchChannelName = (channel: string): TouchChannel | undefined => {
@@ -10447,14 +10448,43 @@ const touchQuality = {
   coverage: ['数据不完整','部分 App 版本缺少有效回执。'],
   outage: ['数据不完整','回执采集中断。'],
 };
-function touchRecord(g: TouchGroup, channel: TouchChannel, send: TouchSend, kind = touchBehavior(channel) as TouchEvent['kind'], options: Partial<TouchEvent> = {}) {
-  if (kind === 'exposure' && send.visibility) return;
-  const event = {message:send.message, identity:send.identity, kind, occurred:g.cutoff || g.sentAt, received:g.updated || g.sentAt, ...options};
-  g.events.push(event);
-  if (event.kind === touchBehavior(channel)) {
-    g.cutoff = [g.cutoff, event.occurred].filter(Boolean).sort().at(-1);
-    g.updated = [g.updated, event.received].filter(Boolean).sort().at(-1);
+// Only accepted demo facts advance the sample timeline. Reading the results does not.
+function touchNextSampleTime(group: TouchGroup) {
+  const previous = [group.sentAt,group.cutoff,group.updated].filter(Boolean).sort().at(-1)!;
+  // Treat the Beijing time label as a calendar value when advancing one simulated second.
+  return new Date(Date.parse(previous.replace(' ','T')+'Z')+1000).toISOString().slice(0,19).replace('T',' ');
+}
+function touchAdvance(group: TouchGroup, receivedAt: string) {
+  if (!group.cutoff || receivedAt>group.cutoff) group.cutoff=receivedAt;
+  if (!group.updated || receivedAt>group.updated) group.updated=receivedAt;
+}
+function touchUpdateSend(group: TouchGroup, send: TouchSend, outcome: TouchSend['outcome'], receivedAt = touchNextSampleTime(group)) {
+  if (send.outcome===outcome) return false;
+  send.outcome=outcome;
+  touchAdvance(group,receivedAt);
+  return true;
+}
+function touchRecord(group: TouchGroup, channel: TouchChannel, send: TouchSend, kind: TouchEvent['kind'] = touchBehavior(channel), options: Partial<TouchEvent> = {}) {
+  if (kind==='exposure' && send.visibility) return false;
+  const received = options.received || touchNextSampleTime(group);
+  const event = {message:send.message,identity:send.identity,kind,...options,occurred:options.occurred||received,received};
+  if (group.events.some(prior=>prior.message===event.message&&prior.identity===event.identity&&prior.kind===event.kind)) return false;
+  group.events.push(event);
+  if (kind===touchBehavior(channel) && event.identity===send.identity) touchAdvance(group,event.received);
+  return true;
+}
+function touchReceiveDelayed(group: TouchGroup, channel: TouchChannel, occurred: string, received: string) {
+  const kind = touchBehavior(channel);
+  const previous = group.events.find(event=>event.kind===kind&&event.source==='late-sample');
+  if (previous) {
+    const recipient = group.sends.find(send=>send.message===previous.message);
+    if (recipient) touchRecord(group,channel,recipient,kind,previous);
+    return 'replayed';
   }
+  const recipient = [...group.sends].reverse().find(send=>
+    send.outcome==='success' && !send.visibility && !group.events.some(event=>event.kind===kind&&event.message===send.message));
+  if (!recipient || !touchRecord(group,channel,recipient,kind,{occurred,received,source:'late-sample'})) return 'unavailable';
+  return 'received';
 }
 function touchSeedGroup(id: string, date: string, channel: TouchChannel, success: number, behavior: number, {failure=0, unknown=0, quality='complete' as TouchQuality, time='10:00:00'} = {}): TouchGroup {
   const sentAt = date+' '+time;
@@ -10466,7 +10496,7 @@ function touchSeedGroup(id: string, date: string, channel: TouchChannel, success
     outcome: i < success ? 'success' : i < success+failure ? 'failed' : 'unknown',
   }));
   const group: TouchGroup = {id,sentAt,quality,sends,events:[],...(quality==='complete'||quality==='coverage'||quality==='outage'?{cutoff,updated}:{})};
-  sends.slice(0,behavior).forEach(send => touchRecord(group,channel,send));
+  sends.slice(0,behavior).forEach(send=>touchRecord(group,channel,send,touchBehavior(channel),{occurred:cutoff,received:cutoff}));
   return group;
 }
 function touchSeedManual() {
@@ -10486,7 +10516,7 @@ function touchSeedManual() {
     ]},
   ];
   const push = models[0].groups[0];
-  touchRecord(push,'App Push',push.sends[95]);
+  touchRecord(push,'App Push',push.sends[95],'click',{occurred:push.cutoff,received:push.cutoff});
   for (const {suffix,name,channel,groups,status='已完成',periodic} of models) {
     const id = 'DEMO-T-RECEIPT-'+suffix;
     const channelKey = channel==='站内信' ? bInAppChannel : channel;
@@ -10512,6 +10542,7 @@ function touchGetManual(task: any, channel: TouchChannel): TouchGroup[] {
   if (!results) return groups;
   const sentAt = task.touchSentAt || task.created.replaceAll('/','-');
   const g: TouchGroup = {id:task.id+'-1',sentAt,quality:'pending',sends:[],events:[]};
+  if (task.touchSentAt) touchAdvance(g,task.touchSentAt);
   for (const row of results.rows) {
     g.sends.push({identity:row.id,message:g.id+'-'+row.id,outcome:row.result==='渠道已受理'?'success':row.result==='发送失败'?'failed':'unknown'});
   }
@@ -10533,10 +10564,10 @@ const autoSecond = '2026-11-16';
 const autoToday = touchToday();
 const autoDemoDateRange = `${autoStart} 至 ${autoToday}`;
 function touchAutoDateError(from: string, to: string) {
-  if (!from || !to) return '请选择开始和结束日期。';
+  if (!from || !to) return '请选择开始和结束日期';
   if (from > to) return '开始日期不能晚于结束日期';
   if (to > autoToday) return '发送日期不能晚于今天';
-  if (from < autoStart) return `所选日期超出模拟可查范围，请选择 ${autoDemoDateRange}。`;
+  if (from < autoStart) return `所选日期超出模拟可查范围，请选择 ${autoDemoDateRange}`;
   return '';
 }
 const autoQualityOverrides = new Map<string,TouchQuality>();
@@ -10601,25 +10632,29 @@ function touchAutoAction(plan:any,channel:TouchChannel,action:string,city:string
   }
   if (action==='unknown' && today) touchRecord(today,channel,today.sends[0],touchBehavior(channel),{identity:undefined});
   if (action==='retry' && original) {
-    const last=original.sends.at(-1)!;
-    last.outcome='success';
-    const retriedAt=autoSecond+' 00:01:00';
-    original.cutoff=[original.cutoff,retriedAt].filter(Boolean).sort().at(-1);
-    original.updated=[original.updated,retriedAt].filter(Boolean).sort().at(-1);
+    const last = original.sends.at(-1)!;
+    return touchUpdateSend(original,last,'success',autoSecond+' 00:01:00')
+      ? '已收到跨午夜重试的成功结果，原发送日的成功次数已立即更新。'
+      : '同一次重试结果已处理，原发送日的统计不变。';
   }
   if (action==='late' && original) {
-    const kind=touchBehavior(channel);
-    const recipient=[...original.sends].reverse().find(send=>send.outcome==='success'&&!original.events.some(event=>event.kind===kind&&event.message===send.message));
-    if (recipient) touchRecord(original,channel,recipient,kind,{occurred:'2026-11-17 08:30:00',received:'2026-11-17 09:00:00'});
+    const status = touchReceiveDelayed(original,channel,'2026-11-17 08:30:00','2026-11-17 09:00:00');
+    return status==='received'?'已收到迟到回执，11 月 15 日原发送日已立即更新。':
+      status==='replayed'?'该迟到回执已处理，重放不会改变统计。':'原发送日没有可接收的迟到回执。';
   }
   if (action==='replay' && today) {
     const prior=today.events.find(e=>e.identity&&e.kind===touchBehavior(channel));
-    if(prior) today.events.push({...prior,device:'手机 B'});
+    if(prior) {
+      const recipient = today.sends.find(send=>send.message===prior.message);
+      if (recipient) touchRecord(today,channel,recipient,prior.kind,{...prior,device:'手机 B'});
+    }
     touchAcceptLogicalSend(sends,{...today});
   }
-  if (action==='new' && plan.enabled) {
+  if (action==='new' && plan.enabled && today) {
     const id=plan.id+'|'+channel+'|'+city+'-independent-'+sends.length;
-    const extra=touchSeedGroup(id,autoToday,channel,1,1);
+    const time = sends.filter(group=>group.city===city&&group.sentAt.startsWith(autoToday))
+      .map(touchNextSampleTime).sort().at(-1)!.slice(11);
+    const extra=touchSeedGroup(id,autoToday,channel,1,1,{time});
     extra.city=city;
     touchAcceptLogicalSend(sends,extra);
   }
@@ -10666,10 +10701,10 @@ function TouchAutomation({plan,onBack}: any) {
         <ReachField label="统计城市"><select value={draft.city&&!authorized.includes(draft.city)?initialCity:draft.city} onChange={e=>update({...draft,city:e.target.value})}><option value="">全部有权城市</option>{authorized.map(city=><option key={city}>{city}</option>)}</select></ReachField>
         <ReachButton onClick={()=>update({...draft,from:autoToday,to:autoToday})}>清空日期</ReachButton>
       </div>
-      {error&&<p role="alert" className="touch-error">{error} 当前仍显示 {applied.from} 至 {applied.to} 的结果。</p>}
-      <p className="touch-caption">模拟可查日期为 {autoDemoDateRange}（北京时间），生产可查范围待技术核实。站内信查看按卡片完全进入视口统计。</p>
+      {error&&<p role="alert" className="touch-error">{error}。 当前仍显示 {applied.from} 至 {applied.to} 的结果。</p>}
+      <p className="touch-caption">模拟可查日期为 {autoDemoDateRange}（北京时间），生产可查范围待技术核实。站内信查看按卡片完全进入视口统计。 <span>{touchRealtimeLabel}</span></p>
       {shown.map(channel=><TouchResults key={channel} task={plan} isAuto city={cityLabel} channel={channel} groups={touchAutoDays(plan,channel,cities,applied.from,applied.to)} requestKey={[cityLabel,applied.from,applied.to].join('|')}
-        onAutoEvent={action=>{if(action==='probe')return touchAutoDays(plan,channel,['南京'],autoToday,autoToday).length>0;touchAutoAction(plan,channel,action,cities[0]);refresh(n=>n+1)}} onAutoRefresh={()=>refresh(n=>n+1)}/>)}
+        onAutoEvent={action=>action==='probe'?touchAutoDays(plan,channel,['南京'],autoToday,autoToday).length>0:touchAutoAction(plan,channel,action,cities[0])} onAutoRefresh={()=>refresh(n=>n+1)}/>)}
     </>}
   </div></div>;
 }
@@ -10703,8 +10738,8 @@ function TouchExposure({group, send, onEvent}: {group:TouchGroup;send:TouchSend;
       }
       if (entry.isIntersecting && entry.intersectionRatio >= 1 && condition==='normal' && !document.hidden) {
         setVisible('卡片完整进入视口');
-        touchRecord(group,'站内信',send,'exposure');
-        onEvent('收到站内信曝光回执，同一发送身份仅计一次。');
+        const recorded = touchRecord(group,'站内信',send,'exposure');
+        onEvent(recorded?'已收到站内信曝光回执，结果已立即更新。':'该曝光回执已处理，统计不变。');
       } else {
         setVisible(entry.isIntersecting && entry.intersectionRatio>0 ? '卡片部分进入视口' : '未进入视口');
       }
@@ -10743,8 +10778,9 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
   const notify = (message: string) => {setNotice(message);onChange()};
   const sample = (kind: TouchEvent['kind'], options?: Partial<TouchEvent>) => {
     if (!logical || !send) return;
-    touchRecord(logical,channel,send,kind,options);
-    notify(kind==='auto-read'?'详情已自动置为已读，查看数不变。':kind==='unavailable'?'当前消息不可查看。':'已收到模拟事件，结果已重新计算。');
+    const recorded = touchRecord(logical,channel,send,kind,options);
+    notify(kind==='auto-read'?'详情已自动置为已读，查看数不变。':kind==='unavailable'?'当前消息不可查看。':
+      recorded?'已收到模拟事件，结果已立即重算。':'该事件已处理，统计不变。');
   };
   const newBatch = (reason: string) => {
     if (!task || task.status==='已中止') return;
@@ -10767,9 +10803,9 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       <ReachField label="模拟读取"><select value={fault} onChange={e=>onFault(e.target.value)}><option value="ok">正常读取</option><option value="error">读取失败</option><option value="partial">部分结果失败</option></select></ReachField>
       {g&&<ReachField label={isAuto?'模拟发送日期':'模拟事件批次'}><select value={g.id} onChange={e=>{setSelection(e.target.value);setNotice('')}}>{options}</select></ReachField>}
     </div>
-        {isAuto&&<div className="touch-controls">
-      <ReachButton onClick={()=>{onAutoEvent('retry');notify('跨午夜技术重试更新原逻辑发送。')}}>模拟跨午夜重试</ReachButton>
-      <ReachButton onClick={()=>{onAutoEvent('late');notify('迟到回执已关联至原发送日。')}}>自动化迟到回执</ReachButton>
+    {isAuto&&<div className="touch-controls">
+      <ReachButton onClick={()=>notify(onAutoEvent('retry')||'当前城市没有跨午夜重试样例。')}>模拟跨午夜重试</ReachButton>
+      <ReachButton onClick={()=>notify(onAutoEvent('late')||'当前城市没有跨日回执样例。')}>自动化迟到回执</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('replay');notify('业务事件和回执重放，保留同一发送。')}}>重放业务事件与回执</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('new');notify(task.enabled?'同日独立业务事件形成新发送。':'规则已关闭，当前事件未发送。')}}>模拟同日新事件</ReachButton>
       <ReachButton onClick={()=>notify(onAutoEvent('probe')?'模拟读取允许，该城市在授权范围内。':'模拟读取拒绝，南京超出授权范围。')}>模拟直接读取南京</ReachButton>
@@ -10787,26 +10823,29 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       <ReachButton disabled={!send} onClick={()=>sample('click',{device:'切换南京后',identity:send.identity})}>接收人切换南京后点击</ReachButton>
       <ReachButton disabled={!send} onClick={()=>sample('click',{identity:undefined})}>共享账号无法关联</ReachButton>
       <ReachButton disabled={!send} onClick={()=>sample('pv')}>独立访问目标页</ReachButton>
-      {!isAuto&&<ReachButton onClick={()=>{
-        const unclicked = g.sends.find(s=>s.outcome==='success'&&!g.events.some(e=>e.kind==='click'&&e.message===s.message));
-        if (unclicked) touchRecord(g,channel,unclicked,'click',{occurred:'2026-12-16 18:00:00',received:'2026-12-17 09:00:00'});
-        notify(unclicked?'收到 16 日点击、17 日入库的迟到回执，已更新原发送结果。':'当前记录无可追加的点击。');
+      {!isAuto&&g.sentAt.startsWith(touchDate)&&<ReachButton onClick={()=>{
+        const status = touchReceiveDelayed(g,channel,'2026-12-16 18:00:00','2026-12-17 09:00:00');
+        notify(status==='received'?'模拟收到 16 日点击、17 日入库的回执，已立即更新原发送批次。':
+          status==='replayed'?'该迟到回执已处理，重放不会改变统计。':'当前批次没有可接收的迟到回执。');
       }}>收到跨日迟到回执</ReachButton>}
     </div>}
     {g&&showcase&&channel==='App Push'&&<div className="touch-controls">
       <ReachButton onClick={()=>{
         const pending = g.sends.find(s=>s.outcome==='failed');
-        if (pending) pending.outcome='success';
+        if (pending) touchUpdateSend(g,pending,'success');
         notify(pending?'原发送记录重试成功，身份从失败转入成功。':'当前批次没有失败发送记录。');
       }}>同一发送技术重试</ReachButton>
       <ReachButton onClick={()=>{
         const pending = g.sends.find(s=>s.outcome==='unknown'&&g.events.some(e=>e.kind==='click'&&e.message===s.message));
-        if(pending)pending.outcome='success';
+        if(pending) touchUpdateSend(g,pending,'success');
         notify(pending?'补齐原发送结果，待关联点击已纳入。':'当前批次没有待关联点击。');
       }}>补齐未知发送结果</ReachButton>
       <ReachButton onClick={()=>{
         const prior = g.events.find(e=>e.kind==='click'&&e.identity);
-        if (prior) g.events.push({...prior});
+        if (prior) {
+          const recipient = g.sends.find(s=>s.message===prior.message);
+          if (recipient) touchRecord(g,channel,recipient,prior.kind,prior);
+        }
         notify('已重放回执，原批次身份去重。');
       }}>重放回调</ReachButton>
       <ReachButton onClick={()=>{
@@ -10831,7 +10870,7 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       <div className="touch-controls">
         <ReachButton onClick={()=>{
           const exposure=logical.events.find(event=>event.kind==='exposure'&&event.message===send.message);
-          if (exposure) logical.events.push({...exposure,device:'手机 B'});
+          if (exposure) touchRecord(logical,channel,send,'exposure',{...exposure,device:'手机 B'});
           notify(exposure?'手机 B 重放已采集曝光，身份计数不变。':'当前身份尚无曝光回执。');
         }}>重放曝光回执</ReachButton>
       </div>
@@ -10841,7 +10880,7 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
   </details>;
 }
 const touchSimulatedReadCause = '模拟查询响应超时。';
-function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, onAutoRefresh, requestKey}: {task:any; city:string; channel:TouchChannel; groups:TouchGroup[]; isAuto?:boolean; onAutoEvent?:(action:string)=>boolean|void; onAutoRefresh?:()=>void; requestKey?:string}) {
+function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, onAutoRefresh, requestKey}: {task:any; city:string; channel:TouchChannel; groups:TouchGroup[]; isAuto?:boolean; onAutoEvent?:(action:string)=>boolean|string|void; onAutoRefresh?:()=>void; requestKey?:string}) {
   const key = task.id+'|'+channel;
   const cache = touchFilters.get(key) || {draft:touchEmpty,applied:touchEmpty};
   const [draft,setDraft] = useState(cache.draft);
@@ -10886,12 +10925,18 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
   const readable = records.filter(row=>!row.partial);
   const complete = records.every(row=>row.complete);
   const sum = (field: 'behavior'|'success') => readable.reduce((n,row)=>n+row.counts[field],0);
-  const retry = () => {setFault('ok');setAttempt(a=>a+1)};
-  const refresh = () => {rerender(n=>n+1);onAutoRefresh?.()};
+  const readAgain = () => {
+    onAutoRefresh?.();
+    setAttempt(a=>a+1);
+  };
+  const retry = () => {setFault('ok');readAgain()};
+  const onFactsChanged = () => {rerender(n=>n+1);onAutoRefresh?.()};
   if (denied) return <div aria-live="polite"><p role="alert">{touchNoAccess}</p><details className="touch-demo"><summary>原型演示工具 · 模拟权限</summary><TouchAccessTools/></details></div>;
   return <section className="touch-results" aria-label="执行结果">
-    <header className="touch-heading"><h3>{isAuto?channel:'执行结果'}</h3><span>模拟数据</span></header>
-    <p className="touch-caption">{!isAuto&&'人工圈选 · 按批次 · '}{city} · {channel} · 北京时间。成功身份数为{channel==='App Push'?'渠道成功受理':'成功写入并分配'}的接收身份数。{!isAuto&&' 站内信查看按卡片完全进入视口统计。'}</p>
+    <header className="touch-heading"><h3>{isAuto?channel:'执行结果'}</h3><span>模拟数据</span>
+      <div className="ml-auto"><ReachButton disabled={loading} onClick={readAgain}>刷新统计</ReachButton></div>
+    </header>
+    <p className="touch-caption">{!isAuto&&'人工圈选 · 按批次 · '}{city} · {channel} · 北京时间。成功身份数为{channel==='App Push'?'渠道成功受理':'成功写入并分配'}的接收身份数。{!isAuto&&<> 站内信查看按卡片完全进入视口统计。 <span>{touchRealtimeLabel}</span></>}</p>
     {!isAuto&&groups.length>0&&<div className="touch-controls touch-filters">
       {!isAuto&&<ReachField label="实际批次"><select value={draft.batch} onChange={e=>filter({...draft,batch:e.target.value})}><option value="">全部批次</option>{ordered.map(g=><option value={g.id} key={g.id}>{g.id} · {g.sentAt}</option>)}</select></ReachField>}
       <ReachField label="发送开始日期"><input type="date" value={draft.from} aria-invalid={invalid} onChange={e=>filter({...draft,from:e.target.value})}/></ReachField>
@@ -10923,7 +10968,7 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
         </table></div>
       </>}
     </div>
-    <TouchDemo {...{groups,channel,task,isAuto,fault}} onChange={refresh} onFault={setFault} onAutoEvent={onAutoEvent}/>
+    <TouchDemo {...{groups,channel,task,isAuto,fault}} onChange={onFactsChanged} onFault={setFault} onAutoEvent={onAutoEvent}/>
   </section>;
 }
 
