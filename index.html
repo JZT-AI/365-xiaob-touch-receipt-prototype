@@ -88,7 +88,19 @@
   .stats-block{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:14px}
   .stats-block-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
   .stats-block-head h2{margin:0;font-size:16px;color:#2a405b;display:flex;align-items:center;gap:8px}
+  .realtime-note{font-size:12px;color:#2677d8;font-weight:500}
   .metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px}
+  .loading-block{padding:14px;border:1px solid #dbe7f6;background:#f5f9ff;border-radius:9px;color:#4b6d93;font-size:13px;margin-bottom:12px}
+  .failure-box{padding:14px;border:1px solid #f0d6c8;background:#fff7f2;border-radius:9px;margin-bottom:12px;color:#8f4a25;font-size:13px}
+  .failure-box p{margin:0 0 6px}
+  .sample-note{font-size:12px;color:#8291a4;margin:0 0 10px}
+  .switch{width:32px;height:18px;border-radius:10px;background:#c7d0dc;padding:2px;display:inline-flex;align-items:center;border:0;cursor:pointer;vertical-align:middle}
+  .switch span{width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #22334b20;transition:transform .15s;display:block}
+  .switch.on{background:#3289df}
+  .switch.on span{transform:translateX(14px)}
+  .rule-state{display:flex;align-items:center;gap:8px;font-size:12px;color:#60748c}
+  .rule-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .vp-side select{font:inherit;font-size:12px;border:1px solid #cfdbea;border-radius:6px;padding:5px 8px;background:#fff;color:#334b66;margin-bottom:8px}
   .metric{border:1px solid #e8eef6;border-radius:9px;padding:10px 12px;background:#fbfdff}
   .metric span{display:block;font-size:12px;color:#7b8a9d}
   .metric b{display:block;margin-top:3px;font-size:19px;color:var(--blue);font-variant-numeric:tabular-nums}
@@ -161,19 +173,20 @@
           <p class="note" id="pushNote" hidden></p>
         </div>
         <div class="behavior-row" id="inboxViewRow">
-          <div class="behavior-head"><span>站内信查看数：</span><strong id="inboxViewValue">0</strong></div>
-          <p class="hint">卡片完全进入视口即计，按接收身份去重</p>
+          <div class="behavior-head"><span>查看数：</span><strong id="inboxViewValue">0</strong></div>
+          <p class="hint">站内信 · 卡片完全进入视口即计（遮挡/后台/分类入口行预览不计），按接收身份去重</p>
           <p class="note" id="inboxViewNote" hidden></p>
         </div>
         <div class="behavior-row" id="inboxJumpRow">
-          <div class="behavior-head"><span>站内信跳转点击数：</span><strong id="inboxJumpValue">0</strong></div>
-          <p class="hint" id="inboxJumpHint">点击卡片 / 查看详情 / 点按全文触发跳转；点击即计、失败也计、不要求先曝光、同身份同消息多次只计 1；仅配置了跳转目标的消息有此数量</p>
+          <div class="behavior-head"><span>跳转点击数：</span><strong id="inboxJumpValue">0</strong></div>
+          <p class="hint" id="inboxJumpHint">站内信 · 点击卡片 / 查看详情 / 点按全文触发跳转；点击即计、失败也计、不要求先曝光、同身份同消息多次只计 1；仅配置了跳转目标的消息有此数量</p>
           <p class="note" id="inboxJumpNote" hidden></p>
         </div>
       </div>
       <div class="result-meta">
         <span>数据状态：<b id="stateLabel">统计完整</b></span>
         <span>最后更新时间：<b id="lastUpdate">2026-12-15 10:05:00</b></span>
+        <span class="realtime-note">实时统计，数据随回执更新</span>
         <span class="refresh-msg" id="refreshMsg" role="status"></span>
       </div>
     </section>
@@ -195,6 +208,8 @@
             <option value="disconnected">未接入</option>
             <option value="notReady">未就绪</option>
             <option value="incomplete">不完整</option>
+            <option value="unresolved">无法关联</option>
+            <option value="sendMissing">身份级发送结果缺失</option>
           </select>
         </label>
         <span class="msg" id="stateMsg" role="status"></span>
@@ -219,16 +234,25 @@
             <div class="mini-gap"></div>
           </div>
           <div class="vp-side">
+            <label>模拟可见条件
+              <select id="viewCondition" aria-label="模拟可见条件">
+                <option value="normal">前台正常</option>
+                <option value="covered">卡片被遮挡</option>
+                <option value="background">App 在后台</option>
+              </select>
+            </label>
             <div class="vp-buttons">
               <button class="btn" id="halfBtn" type="button">一半进入视口</button>
               <button class="btn" id="fullBtn" type="button">全部进入视口</button>
               <button class="btn" id="outBtn" type="button">移出视口</button>
+              <button class="btn" id="categoryPreviewBtn" type="button">分类入口行预览</button>
             </div>
             <p id="viewportStatus" role="status">卡片未进入视口</p>
           </div>
         </div>
         <div class="demo-row">
           <button class="btn" id="viewReceiptBtn" type="button">收到查看回执</button>
+          <button class="btn" id="viewReplayBtn" type="button" disabled>重放上一条查看回执</button>
           <button class="btn" id="jumpReceiptBtn" type="button">收到跳转点击回执</button>
           <button class="btn" id="jumpFailBtn" type="button">收到跳转失败回执</button>
           <button class="btn" id="jumpReplayBtn" type="button" disabled>重放上一条跳转回执</button>
@@ -260,7 +284,7 @@
       <div class="page-head">
         <div>
           <h1 id="statsTitle"><span id="statsRuleName"></span> · 统计 <span class="badge">模拟数据</span></h1>
-          <p>自动化通知 · 规则累计实时汇总</p>
+          <p>自动化通知 · 规则累计实时汇总 <span class="realtime-note">实时统计，数据随回执更新</span></p>
         </div>
         <button class="btn" id="backToListBtn" type="button">返回任务列表</button>
       </div>
@@ -281,7 +305,10 @@
     complete: {label:'统计完整', note:''},
     disconnected: {label:'数据未接入', note:'数据未接入：行为回执尚未接入，数量暂不可用'},
     notReady: {label:'数据未就绪', note:'数据未就绪：首次统计尚未形成，数量暂不可用'},
-    incomplete: {label:'数据不完整', note:'数据不完整：部分回执缺失，完整数量待核实'}
+    incomplete: {label:'数据不完整', note:'数据不完整：部分回执缺失，完整数量待核实'},
+    unresolved: {label:'数据不完整', note:'部分回执无法关联接收身份。'},
+    sendMissing: {label:'数据未就绪', note:'数据未就绪：推送服务未提供身份级发送结果。'},
+    failed: {label:'读取失败', note:'执行结果读取失败，请重试。模拟查询响应超时。'}
   };
 
   /* ===================== 人工圈选：推送任务详情 ===================== */
@@ -302,7 +329,7 @@
   const manualStates = {};
   Object.keys(manualSamples).forEach(key=>{
     manualStates[key] = { pushClicks:0, views:0, jumps:0, cardViewed:false, dataState:'complete', noJumpTarget:false,
-      lastPush:null, lastJump:null, accepted:0 };
+      condition:'normal', lastView:null, lastPush:null, lastJump:null, accepted:0 };
   });
   let currentManualKey = 'manualPush';
 
@@ -327,6 +354,7 @@
     setText('lastUpdate', fmtTime(state.accepted));
     $('dataStateSelect').value = state.dataState;
     $('noJumpTargetCheck').checked = state.noJumpTarget;
+    $('viewCondition').value = state.condition;
     const unavailable = state.dataState !== 'complete';
     if(isPush){
       setText('pushValue', unavailable ? '—' : String(state.pushClicks));
@@ -350,9 +378,11 @@
       $('inboxJumpNote').textContent = jumpNote;
       $('inboxJumpHint').textContent = noTarget && !unavailable
         ? '当前消息未配置跳转目标，不产生站内信跳转点击数量；兜底点击不计。'
-        : '点击卡片 / 查看详情 / 点按全文触发跳转；点击即计、失败也计、不要求先曝光、同身份同消息多次只计 1；仅配置了跳转目标的消息有此数量';
+        : '站内信 · 点击卡片 / 查看详情 / 点按全文触发跳转；点击即计、失败也计、不要求先曝光、同身份同消息多次只计 1；仅配置了跳转目标的消息有此数量';
       $('noJumpTargetCheck').disabled = unavailable || !sample.hasJumpTarget;
-      for(const id of ['halfBtn','fullBtn','outBtn','viewReceiptBtn']) $(id).disabled = unavailable;
+      $('viewCondition').disabled = unavailable;
+      for(const id of ['halfBtn','fullBtn','outBtn','categoryPreviewBtn','viewReceiptBtn']) $(id).disabled = unavailable;
+      $('viewReplayBtn').disabled = unavailable || !state.lastView;
       for(const id of ['jumpReceiptBtn','jumpFailBtn']) $(id).disabled = jumpUnavailable;
       $('jumpReplayBtn').disabled = jumpUnavailable || !state.lastJump;
     }
@@ -417,15 +447,39 @@
   $('fullBtn').addEventListener('click',()=>{
     const {state} = currentManual();
     if(state.dataState !== 'complete') return;
+    if(state.condition === 'covered'){
+      moveViewport(110,'卡片被遮挡：不计查看');
+      setText('inboxMsg','卡片被遮挡，不计查看，查看数不变');
+      updateManualView(); return;
+    }
+    if(state.condition === 'background'){
+      moveViewport(110,'App 在后台：不计查看');
+      setText('inboxMsg','App 在后台，不计查看，查看数不变');
+      updateManualView(); return;
+    }
     moveViewport(110,'卡片完整进入视口');
     if(!state.cardViewed){
       state.cardViewed = true;
       state.views += 1;
+      state.lastView = 'card-identity-1';
       manualAccept();
       setText('inboxMsg','卡片完整进入视口，已计 1 次查看');
     } else {
       setText('inboxMsg','同一身份同消息重复完整入屏，只计 1 次，查看数不变');
     }
+    updateManualView();
+  });
+  $('viewCondition').addEventListener('change',e=>{
+    const {state} = currentManual();
+    state.condition = e.target.value;
+    const label = state.condition === 'covered' ? '卡片被遮挡' : state.condition === 'background' ? 'App 在后台' : '前台正常';
+    setText('viewportStatus', label);
+    setText('inboxMsg', state.condition === 'normal' ? '' : label + '：完整进入视口不计查看');
+    updateManualView();
+  });
+  $('categoryPreviewBtn').addEventListener('click',()=>{
+    setText('viewportStatus','分类入口行预览：不计查看');
+    setText('inboxMsg','分类入口行预览不等于具体消息卡片曝光，不计查看，查看数不变');
     updateManualView();
   });
   $('outBtn').addEventListener('click',()=>{
@@ -437,8 +491,15 @@
     const {state} = currentManual();
     if(state.dataState !== 'complete') return;
     state.views += 1;
+    state.lastView = 'view-identity-' + state.views;
     manualAccept();
     setText('inboxMsg','已收到站内信查看回执（新接收身份），查看数 +1');
+    updateManualView();
+  });
+  $('viewReplayBtn').addEventListener('click',()=>{
+    const {state} = currentManual();
+    if(state.dataState !== 'complete' || !state.lastView) return;
+    setText('inboxMsg','重复查看回执已处理：同身份同消息只计 1 次，查看数不变');
     updateManualView();
   });
   function manualJump(failed){
@@ -461,14 +522,14 @@
 
   /* ===================== 自动化通知：列表 + 统计 ===================== */
   const autoRules = [
-    { id:'house', name:'房源上传完成', channels:['App Push','站内信'], applicable:true, blocks:[
-      { channel:'App Push', base:{target:15, success:15, failure:0, unknown:0, behavior:10} },
-      { channel:'站内信', base:{target:15, success:15, failure:0, unknown:0, view:5, jump:0, hasJumpTarget:true} }
+    { id:'house', name:'房源上传完成', channels:['App Push','站内信'], applicable:true, enabled:true, blocks:[
+      { channel:'App Push', base:{target:12, success:12, failure:0, unknown:0, behavior:10, note:'样例累计：同规则两次独立发送（成功 2 + 10 = 12、Push 点击 1 + 9 = 10；各发送内按接收身份去重后累计）'} },
+      { channel:'站内信', base:{target:12, success:12, failure:0, unknown:0, view:5, jump:0, hasJumpTarget:true, note:'样例累计：同规则两次独立发送（成功 2 + 10 = 12、查看 0 + 5 = 5、跳转 0 + 0 = 0；各发送内按接收身份去重后累计）'} }
     ]},
-    { id:'newMsg', name:'客户新消息提醒', channels:['App Push'], applicable:true, blocks:[
-      { channel:'App Push', base:{target:12, success:12, failure:0, unknown:0, behavior:10} }
+    { id:'newMsg', name:'客户新消息提醒', channels:['App Push'], applicable:true, enabled:true, blocks:[
+      { channel:'App Push', base:{target:12, success:12, failure:0, unknown:0, behavior:10, note:'样例累计：同规则两次独立发送（成功 2 + 10 = 12、Push 点击 1 + 9 = 10；各发送内按接收身份去重后累计）'} }
     ]},
-    { id:'follow', name:'名下经纪人未及时跟进', channels:['企微客服'], applicable:false, blocks:[] }
+    { id:'follow', name:'名下经纪人未及时跟进', channels:['企微客服'], applicable:false, enabled:true, blocks:[] }
   ];
   const autoStates = {};
   autoRules.forEach(rule=>{
@@ -491,12 +552,25 @@
           <span class="rule-name">${rule.name}</span>
           <div class="rule-channels">${rule.channels.map(c=>`<span class="chip">${c}</span>`).join('')}</div>
         </div>
-        <div>
+        <div class="rule-state">
+          <button class="switch ${rule.enabled?'on':''}" type="button" role="switch" aria-checked="${rule.enabled}" aria-label="${rule.name}开关" data-toggle="${rule.id}"><span></span></button>
+          <span class="rule-status">${rule.enabled?'已开启':'已关闭'}</span>
+        </div>
+        <div class="rule-actions">
           ${rule.applicable ? `<button class="btn view-stats-btn" type="button" data-rule="${rule.id}">查看统计</button>` : `<span class="rule-note">本期不统计</span>`}
         </div>
       </li>`).join('');
     $('ruleList').querySelectorAll('.view-stats-btn').forEach(btn=>{
       btn.addEventListener('click',()=>openAutoStats(btn.dataset.rule));
+    });
+    $('ruleList').querySelectorAll('.switch').forEach(btn=>{
+      btn.addEventListener('click',()=>{
+        const rule = autoRules.find(r=>r.id===btn.dataset.toggle);
+        rule.enabled = !rule.enabled;
+        btn.classList.toggle('on', rule.enabled);
+        btn.setAttribute('aria-checked', String(rule.enabled));
+        btn.closest('.rule-row').querySelector('.rule-status').textContent = rule.enabled ? '已开启' : '已关闭';
+      });
     });
   }
   function openAutoList(){
@@ -514,16 +588,19 @@
     renderChannelBlocks(rule);
   }
   function blockMetrics(block, state, info){
-    const unavailable = state.dataState !== 'complete';
-    const metric = (label, value, dash) => `
-      <div class="metric"><span>${label}</span><b class="${unavailable || dash ? 'dash' : ''}">${unavailable || dash ? '—' : value}</b></div>`;
+    const hideAll = state.dataState === 'sendMissing';
+    const hideBehavior = ['disconnected','notReady','incomplete','unresolved'].includes(state.dataState);
+    const metric = (label, value, affected, extraDash) => {
+      const dash = hideAll || (affected && hideBehavior) || !!extraDash;
+      return `<div class="metric"><span>${label}</span><b class="${dash ? 'dash' : ''}">${dash ? '—' : value}</b></div>`;
+    };
     if(state.type === 'push'){
       return [
         metric('目标接收身份次数', state.target, false),
         metric('成功接收身份次数', state.success, false),
         metric('失败接收身份次数', state.failure, false),
         metric('结果未知接收身份次数', state.unknown, false),
-        metric('Push 点击接收身份次数', state.clicks, false)
+        metric('Push 点击接收身份次数', state.clicks, true)
       ].join('');
     }
     const noTarget = block.base.hasJumpTarget ? state.noJumpTarget : true;
@@ -532,8 +609,8 @@
       metric('成功接收身份次数', state.success, false),
       metric('失败接收身份次数', state.failure, false),
       metric('结果未知接收身份次数', state.unknown, false),
-      metric('站内信查看接收身份次数', state.views, false),
-      metric('站内信跳转点击接收身份次数', state.jumps, !unavailable && noTarget)
+      metric('查看接收身份次数', state.views, true),
+      metric('跳转点击接收身份次数', state.jumps, true, noTarget)
     ].join('');
   }
   function renderChannelBlocks(rule){
@@ -550,7 +627,14 @@
           <h2>${block.channel}</h2>
           <div><button class="btn refresh-stats-btn" type="button">刷新统计</button> <span class="refresh-msg" role="status"></span></div>
         </div>
+        <p class="loading-block" hidden role="status">正在读取执行结果</p>
+        <div class="failure-box" hidden role="alert">
+          <p>执行结果读取失败，请重试</p>
+          <p>模拟查询响应超时。</p>
+          <button class="btn retry-read-btn" type="button">重试</button>
+        </div>
         <div class="metric-grid"></div>
+        <p class="sample-note"></p>
         <div class="stats-meta">
           <span>数据状态：<b class="state-label"></b></span>
           <span>最后更新时间：<b class="last-update"></b></span>
@@ -565,6 +649,9 @@
                 <option value="disconnected">未接入</option>
                 <option value="notReady">未就绪</option>
                 <option value="incomplete">不完整</option>
+                <option value="unresolved">无法关联</option>
+                <option value="sendMissing">身份级发送结果缺失</option>
+                <option value="failed">读取失败</option>
               </select>
             </label>
             ${isPush
@@ -582,19 +669,35 @@
       $('channelBlocks').appendChild(wrap);
       const refreshBlock = () => {
         const info = stateInfo[state.dataState];
-        wrap.querySelector('.metric-grid').innerHTML = blockMetrics(block, state, info);
-        wrap.querySelector('.state-label').textContent = info.label;
-        wrap.querySelector('.last-update').textContent = fmtTime(state.accepted);
-        const note = wrap.querySelector('.stats-note');
-        let noteText = info.note;
-        if(state.dataState === 'complete' && !isPush){
-          const noTarget = state.noJumpTarget || !block.base.hasJumpTarget;
-          if(noTarget) noteText = '无跳转目标';
+        const failed = state.dataState === 'failed';
+        const loading = wrap.querySelector('.loading-block');
+        const failureBox = wrap.querySelector('.failure-box');
+        const metricGrid = wrap.querySelector('.metric-grid');
+        const statsMeta = wrap.querySelector('.stats-meta');
+        const statsNote = wrap.querySelector('.stats-note');
+        const sampleNote = wrap.querySelector('.sample-note');
+        failureBox.hidden = !failed;
+        metricGrid.hidden = failed;
+        statsMeta.hidden = failed;
+        sampleNote.hidden = failed;
+        if(failed){
+          loading.hidden = true;
+          metricGrid.innerHTML = '';
+          statsNote.hidden = true;
+        } else {
+          metricGrid.innerHTML = blockMetrics(block, state, info);
+          wrap.querySelector('.state-label').textContent = info.label;
+          wrap.querySelector('.last-update').textContent = fmtTime(state.accepted);
+          let noteText = info.note;
+          if(state.dataState === 'complete' && !isPush){
+            const noTarget = state.noJumpTarget || !block.base.hasJumpTarget;
+            if(noTarget) noteText = '无跳转目标';
+          }
+          statsNote.hidden = !noteText; statsNote.textContent = noteText;
+          sampleNote.textContent = block.base.note || '';
         }
-        note.hidden = !noteText; note.textContent = noteText;
         wrap.querySelector('.state-select').value = state.dataState;
         const unavailable = state.dataState !== 'complete';
-        wrap.querySelector('.state-select').disabled = false;
         if(isPush){
           const receipt = wrap.querySelector('.auto-push-receipt');
           const replay = wrap.querySelector('.auto-push-replay');
@@ -612,14 +715,37 @@
           wrap.querySelector('.auto-jump-replay').disabled = jumpDisabled || !state.lastJump;
         }
       };
-      // refresh stats button
+      let refreshing = false;
       wrap.querySelector('.refresh-stats-btn').addEventListener('click',()=>{
-        refreshBlock();
-        wrap.querySelector('.refresh-msg').textContent = '已刷新，数量保持最新';
+        if(refreshing) return;
+        refreshing = true;
+        const btn = wrap.querySelector('.refresh-stats-btn');
+        const loading = wrap.querySelector('.loading-block');
+        btn.disabled = true;
+        loading.hidden = false;
+        wrap.querySelector('.failure-box').hidden = true;
+        wrap.querySelector('.metric-grid').hidden = true;
+        wrap.querySelector('.stats-meta').hidden = true;
+        wrap.querySelector('.stats-note').hidden = true;
+        wrap.querySelector('.sample-note').hidden = true;
+        wrap.querySelector('.refresh-msg').textContent = '';
+        window.setTimeout(()=>{
+          refreshing = false;
+          btn.disabled = false;
+          loading.hidden = true;
+          refreshBlock();
+          wrap.querySelector('.refresh-msg').textContent = '已刷新，数量保持最新';
+        }, 600);
       });
       wrap.querySelector('.state-select').addEventListener('change',e=>{
         state.dataState = e.target.value;
         wrap.querySelector('.msg').textContent = '';
+        refreshBlock();
+      });
+      wrap.querySelector('.retry-read-btn').addEventListener('click',()=>{
+        state.dataState = 'complete';
+        wrap.querySelector('.failure-box').hidden = true;
+        wrap.querySelector('.msg').textContent = '重试成功，已恢复最新结果';
         refreshBlock();
       });
       const setMsg = text => { wrap.querySelector('.msg').textContent = text; };
