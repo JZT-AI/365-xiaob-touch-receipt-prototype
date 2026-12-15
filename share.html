@@ -10469,16 +10469,17 @@ function App() {
 // --- main.tsx entry point ---
 // Touch receipt prototype. All records, feedback and access controls below are simulated.
 type TouchChannel = 'App Push' | '站内信';
-type TouchQuality = 'complete' | 'history' | 'pending' | 'receipt' | 'coverage' | 'outage';
+type TouchQuality = 'complete' | 'history' | 'pending' | 'receipt' | 'coverage' | 'outage' | 'prelaunch';
 type TouchTarget = '有客App页面' | 'H5' | '微信小程序' | '通用详情' | '业务页';
 type TouchJumpAction = '卡片' | '查看详情' | '点按全文';
 type TouchSend = { identity: string; message: string; outcome: 'success' | 'failed' | 'unknown'; visibility?: 'hidden' | 'deleted' | 'inactive' };
 type TouchEvent = { message: string; identity?: string; kind: 'click' | 'exposure' | 'inbox-jump' | 'auto-read' | 'pv' | 'preload' | 'unavailable'; occurred: string; received: string; device?: string; source?: 'late-sample'; target?: TouchTarget; action?: TouchJumpAction; jumpResult?: '成功' | '失败'; jumpReason?: string };
-type TouchGroup = { id: string; city?: string; logical?: TouchGroup[]; sentAt: string; lastReceivedAt?: string; quality: TouchQuality; qualityHint?: string; jumpTarget?: TouchTarget; jumpQuality?: TouchQuality; sends: TouchSend[]; events: TouchEvent[] };
+type TouchGroup = { id: string; city?: string; logical?: TouchGroup[]; sentAt: string; lastReceivedAt?: string; quality: TouchQuality; qualityHint?: string; jumpTarget?: TouchTarget; jumpQuality?: TouchQuality; hasPrelaunch?: boolean; sends: TouchSend[]; events: TouchEvent[] };
 const touchManual = new Map<string, TouchGroup[]>();
 const touchAuto = new Map<string, TouchGroup[]>();
 const autoCoverageGaps = new Set<string>();
 const autoReceiptMissing = new Set<string>();
+const autoPrelaunch = new Set<string>();
 const autoNoSends = new Set<string>();
 const autoZeroBehavior = new Set<string>();
 const touchDate = '2026-12-15';
@@ -10532,21 +10533,24 @@ const touchParts = (g: TouchGroup, channel: TouchChannel) => {
 };
 const touchQuality = {
   history: ['数据未接入','采集生效前的发送记录。'],
+  prelaunch: ['数据未接入','采集上线前的发送无反馈数据。'],
   pending: ['未就绪','数据未就绪：首次统计尚未形成。'],
   receipt: ['身份级发送结果缺失','数据未就绪：推送服务未提供身份级发送结果（身份级发送回执缺失）。'],
   coverage: ['覆盖不完整','部分 App 版本缺少有效回执。'],
   outage: ['覆盖不完整','回执采集中断。'],
 };
-const touchQualityRank: Record<TouchQuality, number> = {complete:0,coverage:1,outage:2,receipt:3,pending:4,history:5};
+const touchQualityRank: Record<TouchQuality, number> = {complete:0,coverage:1,outage:2,receipt:3,pending:4,history:5,prelaunch:6};
 const touchCombineQuality = (list: TouchQuality[]) => list.reduce((a,b)=>touchQualityRank[b]>touchQualityRank[a]?b:a,'complete' as TouchQuality);
 function touchLatestReceipt(groups: TouchGroup[]) {
   return groups.map(group=>group.lastReceivedAt).filter(Boolean).sort().at(-1);
 }
 function touchCumulativeGroup(id: string, groups: TouchGroup[], channel: TouchChannel): TouchGroup {
-  const jumpList = channel==='站内信' ? groups.filter(g=>!!g.jumpTarget).map(g=>g.jumpQuality || (g.quality==='history'||g.quality==='pending'||g.quality==='receipt'?g.quality:'complete')) : [];
+  const jumpList = channel==='站内信' ? groups.filter(g=>!!g.jumpTarget).map(g=>g.jumpQuality || (g.quality==='history'||g.quality==='pending'||g.quality==='receipt'||g.quality==='prelaunch'?g.quality:'complete')) : [];
   const jumpQuality = jumpList.length ? touchCombineQuality(jumpList) : undefined;
+  const qualityGroups = groups.filter(g=>g.quality!=='prelaunch');
+  const quality = qualityGroups.length ? touchCombineQuality(qualityGroups.map(g=>g.quality)) : 'prelaunch';
   return { id, sentAt: groups[0]?.sentAt || '', logical: groups, sends: [], events: [],
-    quality: touchCombineQuality(groups.map(g=>g.quality)), jumpQuality,
+    quality, jumpQuality, hasPrelaunch: groups.some(g=>g.quality==='prelaunch'),
     lastReceivedAt: touchLatestReceipt(groups) };
 }
 // Only accepted demo facts advance the sample timeline. Reading the results does not.
@@ -10609,7 +10613,7 @@ function touchSeedGroup(id: string, date: string, channel: TouchChannel, success
     outcome: i < success ? 'success' : i < success+failure ? 'failed' : 'unknown',
   }));
   const group: TouchGroup = {id,sentAt,quality,sends,events:[],jumpTarget};
-  const noNumbers = quality==='history' || quality==='pending' || quality==='receipt';
+  const noNumbers = quality==='history' || quality==='pending' || quality==='receipt' || quality==='prelaunch';
   if ((success || failure) && !noNumbers) touchAcceptReceivedAt(group,sentAt);
   sends.slice(0,behavior).forEach(send=>touchRecord(group,channel,send,touchBehavior(channel),{occurred,received}));
   if (channel==='站内信' && !noNumbers) {
@@ -10636,6 +10640,7 @@ function touchSeedManual() {
     {suffix: 9825, name:'通知统计 · 无成功发送', channel:'站内信', groups:[touchSeedGroup('S-1214',date,'站内信',0,0,{failure:8})]},
     {suffix: 9826, name:'通知统计 · 完整零反馈', channel:'站内信', groups:[touchSeedGroup('S-1215',date,'站内信',8,0)]},
     {suffix: 9827, name:'通知统计 · 身份级发送结果缺失', channel:'站内信', groups:[touchSeedGroup('S-1216',date,'站内信',8,0,{quality:'receipt',jumpTarget:'有客App页面'})]},
+    {suffix: 9828, name:'通知统计 · 上线前历史发送', channel:'站内信', groups:[touchSeedGroup('S-1217',date,'站内信',8,0,{quality:'prelaunch'})]},
     {suffix: 981, name:'零成功待补 · 跳转点击样例', channel:'站内信', status:'推送中', groups:[touchSeedGroup('I-ZERO',date,'站内信',0,0,{failure:8,jumpTarget:'有客App页面'})]},
   ];
   const push = models[0].groups[0];
@@ -10730,6 +10735,11 @@ function touchAutoCumulative(plan: any, channel: TouchChannel, cities: string[] 
   let logical = touchAutoLogical(plan,channel).filter(group=>!!group.city && cities.includes(group.city));
   if (autoZeroBehavior.has(key)) logical = logical.map(group=>({...group, events:[]}));
   let combined = touchCumulativeGroup('auto|'+key, logical, channel);
+  if (autoPrelaunch.has(key) && !combined.hasPrelaunch) {
+    const old = touchSeedGroup('auto|'+key+'|prelaunch', touchDate, channel, 6, 0, {quality:'prelaunch'});
+    old.city = '西安';
+    combined = touchCumulativeGroup('auto|'+key, [old, ...logical], channel);
+  }
   if (autoCoverageGaps.has(key) && combined.quality==='complete') combined = {...combined, quality:'coverage'};
   if (autoReceiptMissing.has(key)) combined = {...combined, quality:'receipt', ...(combined.jumpQuality ? {jumpQuality:'receipt'} : {})};
   return combined;
@@ -10746,10 +10756,11 @@ function touchAutoAction(plan: any, channel: TouchChannel, action: string) {
   if (action==='probe') return touchAutoScope.cities.includes('南京');
   if (action==='coverage') autoCoverageGaps.add(key);
   if (action==='receipt') autoReceiptMissing.add(key);
+  if (action==='prelaunch') autoPrelaunch.add(key);
   if (action==='nosends') autoNoSends.add(key);
   if (action==='zero') autoZeroBehavior.add(key);
   if (action==='clear') {
-    autoCoverageGaps.delete(key); autoReceiptMissing.delete(key); autoNoSends.delete(key); autoZeroBehavior.delete(key);
+    autoCoverageGaps.delete(key); autoReceiptMissing.delete(key); autoPrelaunch.delete(key); autoNoSends.delete(key); autoZeroBehavior.delete(key);
     allowed.forEach(group=>{group.events=group.events.filter(event=>!!event.identity)});
   }
   if (action==='unknown' && first) {
@@ -10929,6 +10940,7 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       <ReachButton onClick={()=>{onAutoEvent('unknown');notify('来源无法归属，统计范围已标记不完整。')}}>模拟无法归属的回执</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('coverage');notify('当前采集覆盖不完整。')}}>模拟覆盖不完整</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('receipt');notify('推送服务未提供身份级发送结果，受影响数量项显示横线。')}}>模拟身份级发送结果缺失</ReachButton>
+      <ReachButton onClick={()=>{onAutoEvent('prelaunch');notify('已补充上线前历史发送；反馈仅累计上线后回执，历史发送不追溯。')}}>模拟上线前历史发送</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('nosends');notify('当前规则暂无发送，累计数量为0。')}}>模拟规则无发送</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('zero');notify('当前规则累计反馈次数为0。')}}>模拟完整且零反馈</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('clear');notify('已核对完整性。')}}>恢复完整数据</ReachButton>
@@ -10936,6 +10948,7 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
     {g&&!isAuto&&<div className="touch-controls">
       <ReachButton onClick={()=>{g.quality='coverage';notify('当前采集覆盖不完整。')}}>模拟覆盖不完整</ReachButton>
       <ReachButton onClick={()=>{g.quality='receipt';notify('推送服务未提供身份级发送结果，受影响数量项显示横线。')}}>模拟身份级发送结果缺失</ReachButton>
+      <ReachButton onClick={()=>{g.quality='prelaunch';notify('已切换到上线前历史发送样例；反馈项显示横线。')}}>模拟上线前历史发送</ReachButton>
       <ReachButton onClick={()=>{g.quality='complete';g.events=g.events.filter(e=>g.sends.some(s=>s.message===e.message&&s.identity===e.identity));notify('已核对当前记录的覆盖与回执关联。')}}>恢复完整数据</ReachButton>
     </div>}
     {g&&channel==='App Push'&&<div className="touch-controls">
@@ -11051,10 +11064,10 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
     const counts = touchParts(g, channel);
     const complete = !partial && g.quality==='complete' && !counts.unresolved;
     const hasSends = counts.target>0;
-    const jumpQualityKey = g.jumpQuality || (g.quality==='history' || g.quality==='pending' || g.quality==='receipt' ? g.quality : 'complete');
+    const jumpQualityKey = g.jumpQuality || (g.quality==='history' || g.quality==='pending' || g.quality==='receipt' || g.quality==='prelaunch' ? g.quality : 'complete');
     const jump = station ? (()=>{
       if (partial) return {behavior:'—',status:'gap'};
-      if (jumpQualityKey==='history' || jumpQualityKey==='pending' || jumpQualityKey==='receipt') return {behavior:'—',status:'unavailable'};
+      if (jumpQualityKey==='history' || jumpQualityKey==='pending' || jumpQualityKey==='receipt' || jumpQualityKey==='prelaunch') return {behavior:'—',status:'unavailable'};
       if (jumpQualityKey==='coverage' || jumpQualityKey==='outage' || counts.jumpUnresolved) return {behavior:'—',status:'gap'};
       if (!hasSends) return {behavior:'0',status:'ok'};
       if (!counts.hasJumpTarget) return {behavior:'—',status:'no-target'};
@@ -11063,6 +11076,7 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
     })() : null;
     const hints: string[] = [];
     if (partial) hints.push('部分结果读取失败，已读取部分仍可查看');
+    else if (g.quality==='prelaunch') hints.push('反馈次数 —：采集上线前的发送无反馈数据');
     else if (g.quality==='history') hints.push('反馈次数 —：数据未接入');
     else if (g.quality==='pending') hints.push('反馈次数 —：数据未就绪');
     else if (g.quality==='receipt') hints.push('接收与反馈数量 —：身份级发送结果缺失');
@@ -11072,7 +11086,8 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
       if (jump.status==='no-target') hints.push('跳转点击 —：无跳转目标');
       else if ((jump.status==='unavailable' || jump.status==='gap') && g.quality==='complete' && !counts.unresolved && !partial) hints.push(`跳转点击 —：${jump.status==='unavailable'?'数据未就绪':'数据不完整'}`);
     }
-    return {g,counts,complete,partial,jump,numbersAvailable:!(g.quality==='history' || g.quality==='pending' || g.quality==='receipt') && (isAuto ? !!g.logical?.length || complete : !partial), hints};
+    if (g.hasPrelaunch && g.quality!=='prelaunch') hints.push('反馈数据自上线起统计，历史发送不追溯');
+    return {g,counts,complete,partial,jump,numbersAvailable:!(g.quality==='history' || g.quality==='pending' || g.quality==='receipt' || g.quality==='prelaunch') && (isAuto ? !!g.logical?.length || complete : !partial), hints};
   });
   const partial = records.some(row=>row.partial);
   const first = records[0];
