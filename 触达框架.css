@@ -154,3 +154,11 @@
 .touch-veil { position: absolute; top: 50%; left: 0; right: 0; padding: 8px; background: #dce5ef; color: #40536b; text-align: center; pointer-events: none; }
 .touch-controls select, .touch-controls input { background: #fff; border: 1px solid #d7e0eb; border-radius: 6px; color: #334155; }
 .touch-controls [aria-invalid="true"] { border-color: #b94d58; }
+
+.touch-send-lines { display: grid; gap: 6px; padding: 12px 14px; margin: 10px 0; background: #f7faff; border: 1px solid #e4eaf1; border-radius: 9px; font-size: 13px; color: #40536b; }
+.touch-send-lines > div { display: flex; gap: 18px; align-items: baseline; }
+.touch-send-lines > div > span:first-child { width: 48px; color: #526479; }
+.touch-send-lines b { font-weight: 650; color: #24364a; }
+
+.touch-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; margin: 8px 0 12px; font-size: 13px; color: #526479; }
+.touch-meta small { color: #5c6d80; }

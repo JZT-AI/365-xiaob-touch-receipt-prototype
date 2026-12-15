@@ -10532,8 +10532,8 @@ const touchParts = (g: TouchGroup, channel: TouchChannel) => {
 };
 const touchQuality = {
   history: ['数据未接入','采集生效前的发送记录。'],
-  pending: ['未就绪','首次统计尚未形成。'],
-  receipt: ['数据未就绪','推送服务未提供身份级发送结果（身份级发送回执缺失）。'],
+  pending: ['未就绪','数据未就绪：首次统计尚未形成。'],
+  receipt: ['身份级发送结果缺失','数据未就绪：推送服务未提供身份级发送结果（身份级发送回执缺失）。'],
   coverage: ['覆盖不完整','部分 App 版本缺少有效回执。'],
   outage: ['覆盖不完整','回执采集中断。'],
 };
@@ -10634,8 +10634,8 @@ function touchSeedManual() {
     {suffix: 9823, name:'通知统计 · 覆盖不完整（版本）', channel:'站内信', groups:[touchSeedGroup('S-1212',date,'站内信',8,1,{quality:'coverage'})]},
     {suffix: 9824, name:'通知统计 · 覆盖不完整（采集中断）', channel:'站内信', groups:[touchSeedGroup('S-1213',date,'站内信',8,2,{quality:'outage'})]},
     {suffix: 9825, name:'通知统计 · 无成功发送', channel:'站内信', groups:[touchSeedGroup('S-1214',date,'站内信',0,0,{failure:8})]},
-    {suffix: 9826, name:'通知统计 · 完整零行为', channel:'站内信', groups:[touchSeedGroup('S-1215',date,'站内信',8,0)]},
-    {suffix: 9827, name:'通知统计 · 身份级发送结果缺失', channel:'站内信', groups:[touchSeedGroup('S-1216',date,'站内信',8,0,{quality:'receipt'})]},
+    {suffix: 9826, name:'通知统计 · 完整零反馈', channel:'站内信', groups:[touchSeedGroup('S-1215',date,'站内信',8,0)]},
+    {suffix: 9827, name:'通知统计 · 身份级发送结果缺失', channel:'站内信', groups:[touchSeedGroup('S-1216',date,'站内信',8,0,{quality:'receipt',jumpTarget:'有客App页面'})]},
     {suffix: 981, name:'零成功待补 · 跳转点击样例', channel:'站内信', status:'推送中', groups:[touchSeedGroup('I-ZERO',date,'站内信',0,0,{failure:8,jumpTarget:'有客App页面'})]},
   ];
   const push = models[0].groups[0];
@@ -10731,6 +10731,7 @@ function touchAutoCumulative(plan: any, channel: TouchChannel, cities: string[] 
   if (autoZeroBehavior.has(key)) logical = logical.map(group=>({...group, events:[]}));
   let combined = touchCumulativeGroup('auto|'+key, logical, channel);
   if (autoCoverageGaps.has(key) && combined.quality==='complete') combined = {...combined, quality:'coverage'};
+  if (autoReceiptMissing.has(key)) combined = {...combined, quality:'receipt', ...(combined.jumpQuality ? {jumpQuality:'receipt'} : {})};
   return combined;
 }
 function touchAcceptLogicalSend(groups: TouchGroup[], candidate: TouchGroup) {
@@ -10744,10 +10745,11 @@ function touchAutoAction(plan: any, channel: TouchChannel, action: string) {
   const first = allowed[0];
   if (action==='probe') return touchAutoScope.cities.includes('南京');
   if (action==='coverage') autoCoverageGaps.add(key);
+  if (action==='receipt') autoReceiptMissing.add(key);
   if (action==='nosends') autoNoSends.add(key);
   if (action==='zero') autoZeroBehavior.add(key);
   if (action==='clear') {
-    autoCoverageGaps.delete(key); autoNoSends.delete(key); autoZeroBehavior.delete(key);
+    autoCoverageGaps.delete(key); autoReceiptMissing.delete(key); autoNoSends.delete(key); autoZeroBehavior.delete(key);
     allowed.forEach(group=>{group.events=group.events.filter(event=>!!event.identity)});
   }
   if (action==='unknown' && first) {
@@ -10760,7 +10762,7 @@ function touchAutoAction(plan: any, channel: TouchChannel, action: string) {
     const pending = target?.sends.find(s=>s.outcome==='failed');
     if (!target || !pending) return '当前没有可重试的失败发送记录。';
     const changed = touchUpdateSend(target,channel,pending,'success','2026-11-16 00:01:00');
-    return changed ? '已收到重试的成功结果，累计成功接收身份次数已立即更新。' : '同一次重试结果已处理，统计不变。';
+    return changed ? '已收到重试的成功结果，累计次数已立即更新。' : '同一次重试结果已处理，统计不变。';
   }
   if ((action==='late'||action==='jump-late') && first) {
     const target = allowed.find(group=>group.id.endsWith('pre-midnight')) || (action==='jump-late' ? allowed.find(group=>!!group.jumpTarget) : first);
@@ -10797,7 +10799,7 @@ function TouchAutomation({plan,onBack}: any) {
     <nav className="au-breadcrumb"><button onClick={onBack}>自动化任务</button><ChevronRight size={12}/><span>统计</span></nav>
     <header className="au-header"><div><h1>{plan.name} · 统计</h1><div className="au-access-context">自动化通知 · 规则累计实时汇总</div></div><ReachButton onClick={onBack}>返回任务列表</ReachButton></header>
     {channels.length===0?<section className="touch-empty">该规则暂无本期支持的统计渠道</section>:<>
-      <p className="touch-caption">站内信查看按卡片完全进入视口统计。 <span>{touchRealtimeLabel}</span></p>
+      <p className="touch-caption">{channels.includes('站内信')&&'站内信已读与查看统一按卡片完全进入视口统计。 '}<span>{touchRealtimeLabel}</span></p>
       {channels.map(channel=><TouchResults key={channel} task={plan} isAuto city={authorized[0]||'西安'} channel={channel} groups={[touchAutoCumulative(plan,channel)]} requestKey={plan.id+'|'+channel}
         onAutoEvent={action=>action==='probe'?touchAutoAction(plan,channel,'probe'):touchAutoAction(plan,channel,action)} onAutoRefresh={()=>refresh(n=>n+1)}/>)}
     </>}
@@ -10834,7 +10836,7 @@ function TouchExposure({group, send, onEvent}: {group:TouchGroup;send:TouchSend;
       if (entry.isIntersecting && entry.intersectionRatio >= 1 && condition==='normal' && !document.hidden) {
         setVisible('卡片完整进入视口');
         const recorded = touchRecord(group,'站内信',send,'exposure');
-        onEvent(recorded?'已收到站内信曝光回执，结果已立即更新。':'该曝光回执已处理，统计不变。');
+        onEvent(recorded?'已收到一条站内信查看回执，站内信查看次数已更新。':'该站内信查看回执已处理，次数不变。');
       } else {
         setVisible(entry.isIntersecting && entry.intersectionRatio>0 ? '卡片部分进入视口' : '未进入视口');
       }
@@ -10864,14 +10866,13 @@ function TouchExposure({group, send, onEvent}: {group:TouchGroup;send:TouchSend;
 }
 function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onAutoEvent}: any) {
   const [selection,setSelection] = useState('');
-  const [recipient,setRecipient] = useState('default');
   const [notice,setNotice] = useState('');
   const [jumpAction,setJumpAction] = useState<TouchJumpAction>('卡片');
   const [jumpReason,setJumpReason] = useState('目标校验失败');
   const samples: TouchGroup[] = isAuto ? groups.flatMap((group: TouchGroup)=>group.logical || []) : groups;
   const g = samples.find(group=>group.id===selection) || (isAuto && channel==='站内信'?samples.find(group=>group.jumpTarget):undefined) || samples[0];
   const logical = g;
-  const send = isAuto?logical?.sends.at(recipient==='next'?-2:-1):(logical?.sends[recipient==='next'?20:19] || [...(logical?.sends||[])].reverse().find(s=>s.outcome==='success') || logical?.sends.at(recipient==='next'?-2:-1));
+  const send = isAuto ? logical?.sends.at(-1) : (logical?.sends[19] || [...(logical?.sends||[])].reverse().find(s=>s.outcome==='success') || logical?.sends.at(-1));
   const notify = (message: string) => {setNotice(message);onChange()};
   const jumpEvent = logical?.events.findLast(event=>event.kind==='inbox-jump' && event.message===send?.message);
   const simulateJump = (jumpResult: '成功'|'失败', replay=false, unresolved=false) => {
@@ -10881,29 +10882,35 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       jumpReason: jumpResult==='失败'?jumpReason:undefined,
       identity:unresolved?undefined:send.identity,
     });
-    notify(!recorded?'该站内信跳转点击回执已处理，统计不变。':
-      unresolved?'已收到无法关联接收身份的跳转回执，跳转点击数据不完整。':
-      !logical.jumpTarget?'已记录进入兜底详情的动作，该消息无配置跳转目标，不计入站内信跳转点击接收身份数。':
-      jumpResult==='失败'?`已收到跳转失败回执（${jumpReason}），有效点击仍计入统计。`:'已收到站内信跳转点击回执，结果已立即更新。');
+    notify(!recorded?'同一次发送同身份同消息只计 1 次，跳转点击次数不变。':
+      unresolved?'已收到一条无法关联的跳转点击回执，跳转点击数据不完整。':
+      !logical.jumpTarget?'已记录兜底点击，该消息无跳转目标，不计入跳转点击次数。':
+      jumpResult==='失败'?'已收到一条站内信跳转点击失败回执，有效点击仍计入跳转点击次数。':'已收到一条站内信跳转点击回执，跳转点击次数已更新。');
   };
   const sample = (kind: TouchEvent['kind'], options?: Partial<TouchEvent>) => {
     if (!logical || !send) return;
     const recorded = touchRecord(logical,channel,send,kind,options);
-    notify(kind==='auto-read'?'详情已自动置为已读，查看数不变。':kind==='unavailable'?'当前消息不可查看。':
-      recorded?'已收到模拟事件，累计数量已立即重算。':'该事件已处理，统计不变。');
+    const unresolvedEvent = !!(options && Object.prototype.hasOwnProperty.call(options,'identity') && options.identity===undefined);
+    notify(kind==='auto-read'?'详情已自动置为已读，站内信查看不变。':kind==='unavailable'?'当前消息不可查看。':
+      kind==='pv'?'独立访问目标页不产生反馈回执，次数不变。':kind==='preload'?'预加载不计入站内信查看，次数不变。':
+      !recorded?'同一次发送同身份同消息只计 1 次，次数不变。':
+      unresolvedEvent?'已收到一条无法关联的回执，对应反馈次数数据不完整。':
+      kind==='click'?'已收到一条 Push 点击回执，Push点击次数已更新。':
+      kind==='exposure'?'已收到一条站内信查看回执，站内信查看次数已更新。':
+      '已收到一条回执，累计次数已更新。');
   };
   const newBatch = (reason: string) => {
     if (!task || task.status==='已中止') return;
     const id = 'P-1218-'+(groups.length+1);
     groups.push(touchSeedGroup(id,'2026-12-18',channel,2,0,{time:'10:'+String(groups.length).padStart(2,'0')+':00'}));
-    notify(reason+'形成新独立发送 '+id+'。');
+    notify(reason+'形成 1 次新的独立发送，累计次数已更新。');
   };
   const changeVisibility = (visibility: TouchSend['visibility']) => {
     if (!send) return;
     send.visibility = visibility;
     notify(visibility==='hidden'?'已屏蔽，历史查看保留。':visibility==='deleted'?'已删除展示消息，历史查看保留。':visibility==='inactive'?'接收账号已失效，历史查看保留。':'已恢复显示，沿用原发送记录。');
   };
-  const options = samples.map((group,index)=><option key={group.id} value={group.id}>{isAuto?`记录 ${index+1} · ${group.sentAt}${channel==='站内信'?' · '+(group.jumpTarget||'无跳转目标'):''}`:`${group.id}${channel==='站内信'?' · '+(group.jumpTarget||'无跳转目标'):''}`}</option>);
+  const options = samples.map((group,index)=><option key={group.id} value={group.id}>{isAuto?`记录 ${index+1}`:`样例 ${index+1}`}</option>);
   const showcase = !!task?.id.startsWith('DEMO-T-RECEIPT-');
   return <details className="touch-demo">
     <summary>原型演示工具 · 模拟回执与故障</summary>
@@ -10921,18 +10928,20 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       <ReachButton onClick={()=>notify(onAutoEvent('probe')?'模拟读取允许，该城市在授权范围内。':'模拟读取拒绝，南京超出授权范围。')}>模拟直接读取南京</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('unknown');notify('来源无法归属，统计范围已标记不完整。')}}>模拟无法归属的回执</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('coverage');notify('当前采集覆盖不完整。')}}>模拟覆盖不完整</ReachButton>
+      <ReachButton onClick={()=>{onAutoEvent('receipt');notify('推送服务未提供身份级发送结果，受影响数量项显示横线。')}}>模拟身份级发送结果缺失</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('nosends');notify('当前规则暂无发送，累计数量为0。')}}>模拟规则无发送</ReachButton>
-      <ReachButton onClick={()=>{onAutoEvent('zero');notify('当前规则累计行为数量为0，数据状态统计完整。')}}>模拟完整且零行为</ReachButton>
+      <ReachButton onClick={()=>{onAutoEvent('zero');notify('当前规则累计反馈次数为0。')}}>模拟完整且零反馈</ReachButton>
       <ReachButton onClick={()=>{onAutoEvent('clear');notify('已核对完整性。')}}>恢复完整数据</ReachButton>
     </div>}
     {g&&!isAuto&&<div className="touch-controls">
       <ReachButton onClick={()=>{g.quality='coverage';notify('当前采集覆盖不完整。')}}>模拟覆盖不完整</ReachButton>
+      <ReachButton onClick={()=>{g.quality='receipt';notify('推送服务未提供身份级发送结果，受影响数量项显示横线。')}}>模拟身份级发送结果缺失</ReachButton>
       <ReachButton onClick={()=>{g.quality='complete';g.events=g.events.filter(e=>g.sends.some(s=>s.message===e.message&&s.identity===e.identity));notify('已核对当前记录的覆盖与回执关联。')}}>恢复完整数据</ReachButton>
     </div>}
     {g&&channel==='App Push'&&<div className="touch-controls">
       <ReachButton disabled={!send} onClick={()=>sample('click',{device:'手机 A'})}>手机 A 点击</ReachButton>
       <ReachButton disabled={!send} onClick={()=>sample('click',{device:'手机 B'})}>手机 B 重复点击</ReachButton>
-      <ReachButton disabled={!send} onClick={()=>sample('click',{device:'切换南京后',identity:send.identity})}>接收人切换南京后点击</ReachButton>
+      <ReachButton disabled={!send} onClick={()=>sample('click',{device:'切换南京后',identity:send.identity})}>切换城市后点击</ReachButton>
       <ReachButton disabled={!send} onClick={()=>sample('click',{identity:undefined})}>共享账号无法关联</ReachButton>
       <ReachButton disabled={!send} onClick={()=>sample('pv')}>独立访问目标页</ReachButton>
       {!isAuto&&g.sentAt.startsWith(touchDate)&&<ReachButton onClick={()=>{
@@ -10945,7 +10954,7 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       <ReachButton onClick={()=>{
         const pending = g.sends.find(s=>s.outcome==='failed');
         if (pending) touchUpdateSend(g,channel,pending,'success');
-        notify(pending?'原发送记录重试成功，身份从失败转入成功。':'当前发送没有失败发送记录。');
+        notify(pending?'原发送记录重试成功，接收结果已更新。':'当前发送没有失败发送记录。');
       }}>同一发送技术重试</ReachButton>
       <ReachButton onClick={()=>{
         const pending = g.sends.find(s=>s.outcome==='unknown'&&g.events.some(e=>e.kind==='click'&&e.message===s.message));
@@ -10958,12 +10967,12 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
           const recipient = g.sends.find(s=>s.message===prior.message);
           if (recipient) touchRecord(g,channel,recipient,prior.kind,prior);
         }
-        notify('已重放回执，累计身份去重。');
+        notify('已重放回执，同一次发送同身份同消息只计 1 次，次数不变。');
       }}>重放回调</ReachButton>
       <ReachButton onClick={()=>{
         const operationKey = task.creationKey.split('|')[0];
         const original = bCreateSingleTask({operationKey}, task.channels[0]);
-        notify('重复确认返回原任务 '+original.id+'。');
+        notify('重复确认已返回原任务，未新增发送。');
       }}>重放创建确认</ReachButton>
       {task.sendMode==='周期发送'&&<ReachButton onClick={()=>newBatch('下一次周期执行')}>下一次周期执行</ReachButton>}
       <ReachButton onClick={()=>newBatch('运营主动重发')}>模拟主动重发</ReachButton>
@@ -10972,14 +10981,13 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       <ReachButton onClick={()=>{
         const pending = logical.sends.find(s=>s.outcome==='failed');
         if (pending) touchUpdateSend(logical,'站内信',pending,'success');
-        notify(pending?'原发送记录重试成功，身份从失败转入成功并计入站内信跳转点击接收身份数。':'当前发送没有失败发送记录。');
+        notify(pending?'原发送记录重试成功，接收结果已更新，并计入跳转点击次数。':'当前发送没有失败发送记录。');
       }}>补齐成功发送结果（重试成功）</ReachButton>
     </div>}
     {g&&send&&channel==='站内信'&&<>
-      {logical.sends.length>1&&<div className="touch-controls"><ReachField label="模拟接收身份"><select value={recipient} onChange={e=>setRecipient(e.target.value)}><option value="default">{!isAuto&&logical.sends.length>20?'西安身份 20':'接收身份 A'}</option><option value="next">{!isAuto&&logical.sends.length>20?'西安身份 21':'接收身份 B'}</option></select></ReachField></div>}
       <div className="touch-controls">
-        <ReachField label="模拟跳转入口"><select value={jumpAction} onChange={e=>setJumpAction(e.target.value as TouchJumpAction)}><option>卡片</option><option>查看详情</option><option>点按全文</option></select></ReachField>
-        <ReachField label="模拟跳转失败原因"><select value={jumpReason} onChange={e=>setJumpReason(e.target.value)}><option>目标校验失败</option><option>目标不可用</option><option>无访问权限</option></select></ReachField>
+        <ReachField label="模拟点击方式"><select value={jumpAction} onChange={e=>setJumpAction(e.target.value as TouchJumpAction)}><option>卡片</option><option>查看详情</option><option>点按全文</option></select></ReachField>
+        <ReachField label="模拟失败类型"><select value={jumpReason} onChange={e=>setJumpReason(e.target.value)}><option>目标校验失败</option><option>目标不可用</option><option>无访问权限</option></select></ReachField>
         <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('成功')}>模拟点击跳转引导页</ReachButton>
         <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('失败')}>模拟跳转失败</ReachButton>
         <ReachButton disabled={!jumpEvent||!!send.visibility} onClick={()=>simulateJump('成功',true)}>重复点击跳转</ReachButton>
@@ -10987,19 +10995,13 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       </div>
       {logical.jumpTarget&&<div className="touch-controls">
         <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('成功',false,true)}>模拟跳转回执无法关联</ReachButton>
-        <ReachButton onClick={()=>{logical.jumpQuality='pending';notify('跳转点击统计尚未就绪，查看统计独立保留。')}}>模拟跳转点击未就绪</ReachButton>
-        <ReachButton onClick={()=>{logical.jumpQuality='coverage';notify('跳转点击回执覆盖不完整，查看统计独立保留。')}}>模拟跳转点击覆盖不足</ReachButton>
+        <ReachButton onClick={()=>{logical.jumpQuality='pending';notify('跳转点击统计尚未就绪，站内信查看独立保留。')}}>模拟跳转点击未就绪</ReachButton>
+        <ReachButton onClick={()=>{logical.jumpQuality='coverage';notify('跳转点击回执覆盖不完整，站内信查看独立保留。')}}>模拟跳转点击覆盖不足</ReachButton>
         <ReachButton onClick={()=>{logical.jumpQuality='complete';logical.events=logical.events.filter(e=>e.kind!=='inbox-jump'||!!e.identity);notify('已恢复跳转点击统计。')}}>恢复跳转点击数据</ReachButton>
         <ReachButton onClick={()=>{
           const status = isAuto?onAutoEvent('jump-late'):touchReceiveDelayed(logical,'站内信','2026-12-16 18:00:00','2026-12-17 09:00:00','inbox-jump');
           notify(isAuto?status||'当前没有可接收的迟到跳转回执样例。':status==='received'?'已收到迟到跳转点击回执，任务累计已立即更新。':status==='replayed'?'该迟到回执已处理，重放不会改变统计。':'当前任务无可接收的迟到跳转回执。');
         }}>收到迟到跳转点击回执</ReachButton>
-      </div>}
-      {jumpEvent&&<div className="touch-empty" aria-label="有客App模拟跳转回执">
-        <strong>有客App模拟跳转回执</strong>
-        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 md:grid-cols-3">
-          {[["消息ID",jumpEvent.message],["接收身份",jumpEvent.identity||'无法关联'],["事件时间",jumpEvent.occurred],["接收时间",jumpEvent.received],["跳转入口",jumpEvent.action],["目标类型",jumpEvent.target],["跳转结果",jumpEvent.jumpResult],...(jumpEvent.jumpResult==='失败'?[["失败原因",jumpEvent.jumpReason||'未提供']]:[])].map(([name,value])=><div key={name}><dt className="font-semibold">{name}</dt><dd className="break-all">{value}</dd></div>)}
-        </dl>
       </div>}
       <div className="touch-controls">
         <ReachButton onClick={()=>sample(send.visibility?'unavailable':'auto-read')}>读取详情接口</ReachButton>
@@ -11014,7 +11016,7 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
         <ReachButton onClick={()=>{
           const exposure=logical.events.find(event=>event.kind==='exposure'&&event.message===send.message);
           if (exposure) touchRecord(logical,channel,send,'exposure',{...exposure,device:'手机 B'});
-          notify(exposure?'手机 B 重放已采集曝光，身份计数不变。':'当前身份尚无曝光回执。');
+          notify(exposure?'已重放已采集的查看回执，站内信查看次数不变。':'当前尚无查看回执。');
         }}>重放曝光回执</ReachButton>
       </div>
       <TouchExposure key={send.message} group={logical} send={send} onEvent={notify}/>
@@ -11031,11 +11033,6 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
   const [,rerender] = useState(0);
   const denied = isAuto?!touchAutoAllowed():!touchCanRead(city);
   const station = channel==='站内信';
-  const title = channel==='App Push'?'Push 点击':'站内信查看';
-  const clickLabel = isAuto ? 'Push 点击接收身份次数' : 'Push 点击数';
-  const viewLabel = isAuto ? '查看接收身份次数' : '查看数';
-  const jumpLabel = isAuto ? '跳转点击接收身份次数' : '跳转点击数';
-  const columns = ['目标接收身份次数','成功接收身份次数','失败接收身份次数','结果未知接收身份次数', channel==='App Push'?clickLabel:viewLabel, ...(station?[jumpLabel]:[]),'数据状态'];
   const displayGroups = isAuto ? groups : (groups.length ? [touchCumulativeGroup(task.id+'|'+channel, groups, channel)] : []);
   React.useLayoutEffect(() => {
     if (denied) return;
@@ -11052,48 +11049,63 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
     const partial = isAuto && fault==='partial';
     const g = partial ? {...group, logical:(group.logical||[]).slice(0,-1)} : group;
     const counts = touchParts(g, channel);
-    const quality = g.quality==='complete' ? null : [touchQuality[g.quality][0],g.qualityHint || touchQuality[g.quality][1]];
-    const state = partial ? [isAuto?'数据不完整':'读取失败',touchSimulatedReadCause]
-      : quality || (counts.unresolved ? ['数据不完整','部分回执无法关联接收身份。'] :
-        counts.success ? ['统计完整',''] : isAuto&&!counts.target ? ['暂无发送',''] : ['无成功发送','']);
-    const complete = !partial && !quality && !counts.unresolved;
+    const complete = !partial && g.quality==='complete' && !counts.unresolved;
     const hasSends = counts.target>0;
-    const jumpQualityKey = g.jumpQuality || (g.quality==='history' || g.quality==='pending' ? g.quality : 'complete');
+    const jumpQualityKey = g.jumpQuality || (g.quality==='history' || g.quality==='pending' || g.quality==='receipt' ? g.quality : 'complete');
     const jump = station ? (()=>{
-      if (partial) return {behavior:'—',status:'数据不完整'};
-      if (jumpQualityKey==='history' || jumpQualityKey==='pending') return {behavior:'—',status:'数据未就绪'};
-      if (jumpQualityKey==='coverage' || jumpQualityKey==='outage' || counts.jumpUnresolved) return {behavior:'—',status:'数据不完整'};
-      if (!hasSends) return {behavior:'0',status:'暂无发送'};
-      if (!counts.hasJumpTarget) return {behavior:'—',status:'无跳转目标'};
-      if (!counts.success) return {behavior:'0',status:'无成功发送'};
-      return {behavior:touchNumber(counts.jumpBehavior),status:'统计完整'};
+      if (partial) return {behavior:'—',status:'gap'};
+      if (jumpQualityKey==='history' || jumpQualityKey==='pending' || jumpQualityKey==='receipt') return {behavior:'—',status:'unavailable'};
+      if (jumpQualityKey==='coverage' || jumpQualityKey==='outage' || counts.jumpUnresolved) return {behavior:'—',status:'gap'};
+      if (!hasSends) return {behavior:'0',status:'ok'};
+      if (!counts.hasJumpTarget) return {behavior:'—',status:'no-target'};
+      if (!counts.success) return {behavior:'0',status:'ok'};
+      return {behavior:touchNumber(counts.jumpBehavior),status:'ok'};
     })() : null;
-    return {g,counts,state,complete,partial,jump,numbersAvailable:!(g.quality==='history' || g.quality==='pending') && (isAuto ? !!g.logical?.length || complete : !partial)};
+    const hints: string[] = [];
+    if (partial) hints.push('部分结果读取失败，已读取部分仍可查看');
+    else if (g.quality==='history') hints.push('反馈次数 —：数据未接入');
+    else if (g.quality==='pending') hints.push('反馈次数 —：数据未就绪');
+    else if (g.quality==='receipt') hints.push('接收与反馈数量 —：身份级发送结果缺失');
+    else if (g.quality==='coverage' || g.quality==='outage') hints.push('反馈次数 —：数据不完整');
+    else if (counts.unresolved) hints.push('反馈次数 —：部分回执无法关联');
+    if (station && jump) {
+      if (jump.status==='no-target') hints.push('跳转点击 —：无跳转目标');
+      else if ((jump.status==='unavailable' || jump.status==='gap') && g.quality==='complete' && !counts.unresolved && !partial) hints.push(`跳转点击 —：${jump.status==='unavailable'?'数据未就绪':'数据不完整'}`);
+    }
+    return {g,counts,complete,partial,jump,numbersAvailable:!(g.quality==='history' || g.quality==='pending' || g.quality==='receipt') && (isAuto ? !!g.logical?.length || complete : !partial), hints};
   });
   const partial = records.some(row=>row.partial);
-  return <section className="touch-results" aria-label="执行结果">
-    <header className="touch-heading"><h3>{isAuto?channel:'执行结果'}</h3><span>模拟数据</span>
+  const first = records[0];
+  const sendSummary = first ? (()=>{
+    const hasExisting = isAuto ? !!first.g.logical?.length : true;
+    const recvMissing = first.g.quality==='receipt';
+    return {
+      createOk: hasExisting ? 1 : 0, createFail: 0,
+      execOk: hasExisting ? 1 : 0, execFail: 0,
+      received: recvMissing ? '—' : touchNumber(first.counts.success),
+      rejected: recvMissing ? '—' : touchNumber(first.counts.failure),
+      unknown: recvMissing ? '—' : touchNumber(first.counts.unknown),
+    };
+  })() : null;
+  const behaviorValue = first ? (first.complete ? touchNumber(first.counts.behavior) : '—') : '—';
+  const jumpValue = first && first.jump ? first.jump.behavior : '—';
+  const lastUpdated = first ? (first.partial || !first.numbersAvailable ? '—' : (first.g.lastReceivedAt || '—')) : '—';
+  const hint = first ? first.hints.join('；') : '';
+  return <section className="touch-results" aria-label={isAuto?'规则累计实时汇总':'发送结果'}>
+    <header className="touch-heading"><h3>{isAuto?channel:'发送结果'}</h3><span>模拟数据</span>
       <div className="ml-auto"><ReachButton disabled={loading} onClick={readAgain}>刷新统计</ReachButton></div>
     </header>
-    <p className="touch-caption">{isAuto?'':`人工圈选 · 任务累计 · ${channel} · 北京时间。`}成功接收身份次数为{channel==='App Push'?'渠道成功受理':'成功写入并分配'}的接收身份次数。只展示数量。{!isAuto&&<> 站内信查看按卡片完全进入视口统计。 <span>{touchRealtimeLabel}</span></>}</p>
+    <p className="touch-caption">{isAuto?'':`人工圈选 · 任务累计 · ${channel} · 北京时间。`}发送结果沿用推送服务原口径；反馈次数按接收身份去重，单位为次。{!isAuto&&<> 站内信已读与查看统一按卡片完全进入视口统计。 <span>{touchRealtimeLabel}</span></>}</p>
     <div aria-live="polite">
       {loading?<p className="touch-empty" role="status">正在读取执行结果</p>:failed?<div className="touch-empty"><div role="alert"><p>执行结果读取失败，请重试</p><p>{touchSimulatedReadCause}</p></div><ReachButton onClick={retry}>重试</ReachButton></div>:!displayGroups.length?<p className="touch-empty">{isAuto?'数据未就绪':'尚未执行，暂无发送结果'}</p>:<>
         {partial&&<div className="touch-warning" role="alert"><span>部分结果读取失败，已保留成功读取的结果。</span><ReachButton onClick={retry}>重试</ReachButton></div>}
-        {isAuto&&<h4 className="touch-caption font-semibold">规则累计实时汇总</h4>}
-        <div className="touch-table-wrap"><table className={'touch-table'+(station?' station':'')} aria-label={isAuto?'规则累计实时汇总':undefined}>
-          <thead><tr>{columns.map(column=><th key={column} scope="col">{column}</th>)}
-          <th scope="col" title="最近纳入当前任务累计统计的有效发送数据或行为回执的接收时间（北京时间）">最后更新时间</th></tr></thead>
-          <tbody>{records.map(({g,counts,state,complete,partial,jump,numbersAvailable})=>{
-            const incompleteScope = isAuto && (partial || g.quality==='coverage');
-            const hasBehavior = complete;
-            return <tr key={g.id} data-testid="touch-result-row">
-              {[counts.target,counts.success,counts.failure,counts.unknown].map((value,i)=><td key={i}>{numbersAvailable&&(value>0||!incompleteScope)?touchNumber(value):'—'}</td>)}
-              <td>{hasBehavior?touchNumber(counts.behavior):'—'}</td>
-              {station&&jump&&<td>{jump.behavior}</td>}
-              <td><span className={'touch-state '+(complete?'complete':'')}>{state[0]}</span>{partial&&numbersAvailable&&<small>已读取，数据不完整</small>}{state[1]&&<small>{state[1]}</small>}{station&&jump&&<small>跳转点击：{jump.status}</small>}</td>
-              <td>{partial?'—':g.lastReceivedAt||'—'}</td></tr>;
-          })}</tbody>
-        </table></div>
+        {sendSummary&&<div className="touch-send-lines" data-testid="touch-send-summary" aria-label="发送结果">
+          <div><span>创建</span><span>成功 <b>{sendSummary.createOk}</b> / 失败 <b>{sendSummary.createFail}</b></span></div>
+          <div><span>执行</span><span>成功 <b>{sendSummary.execOk}</b> / 失败 <b>{sendSummary.execFail}</b></span></div>
+          <div><span>接收</span><span>已接收 <b>{sendSummary.received}</b> / 已拒收 <b>{sendSummary.rejected}</b> / 未知 <b>{sendSummary.unknown}</b></span></div>
+          <div data-testid="touch-feedback-line"><span>反馈</span><span>{channel==='App Push' ? <>Push点击 <b>{behaviorValue}</b></> : <>站内信查看 <b>{behaviorValue}</b> / 跳转点击 <b>{jumpValue}</b></>}</span></div>
+        </div>}
+        {sendSummary&&<p className="touch-meta" data-testid="touch-meta"><span>最后更新时间：{lastUpdated}</span>{hint&&<small>{hint}。</small>}</p>}
       </>}
     </div>
     <TouchDemo {...{groups,channel,task,isAuto,fault}} onChange={onFactsChanged} onFault={setFault} onAutoEvent={onAutoEvent}/>
