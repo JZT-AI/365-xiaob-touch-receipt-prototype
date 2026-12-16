@@ -10391,7 +10391,7 @@ function App() {
 type TouchChannel = 'App Push' | '站内信';
 type TouchQuality = 'complete' | 'history' | 'pending' | 'receipt' | 'coverage' | 'outage' | 'prelaunch';
 type TouchTarget = '有客App页面' | 'H5' | '微信小程序' | '通用详情' | '业务页';
-type TouchJumpAction = '卡片' | '查看详情' | '点按全文';
+type TouchJumpAction = '查看详情';
 type TouchSend = { identity: string; message: string; outcome: 'success' | 'failed' | 'unknown'; visibility?: 'hidden' | 'deleted' | 'inactive' };
 type TouchEvent = { message: string; identity?: string; kind: 'click' | 'exposure' | 'inbox-jump' | 'auto-read' | 'pv' | 'preload' | 'unavailable'; occurred: string; received: string; device?: string; source?: 'late-sample'; target?: TouchTarget; action?: TouchJumpAction; jumpResult?: '成功' | '失败'; jumpReason?: string };
 type TouchGroup = { id: string; city?: string; logical?: TouchGroup[]; sentAt: string; lastReceivedAt?: string; quality: TouchQuality; qualityHint?: string; jumpTarget?: TouchTarget; jumpQuality?: TouchQuality; hasPrelaunch?: boolean; sends: TouchSend[]; events: TouchEvent[] };
@@ -10500,6 +10500,7 @@ function touchUpdateSend(group: TouchGroup, channel: TouchChannel, send: TouchSe
 }
 function touchRecord(group: TouchGroup, channel: TouchChannel, send: TouchSend, kind: TouchEvent['kind'] = touchBehavior(channel), options: Partial<TouchEvent> = {}) {
   if ((kind==='exposure'||kind==='inbox-jump') && send.visibility) return false;
+  if (kind==='inbox-jump' && (!group.jumpTarget || options.action!=='查看详情')) return false;
   const received = options.received || touchNextSampleTime(group);
   const event = {message:send.message,identity:send.identity,kind,...options,occurred:options.occurred||received,received};
   if (group.events.some(prior=>prior.message===event.message&&prior.identity===event.identity&&prior.kind===event.kind)) return false;
@@ -10523,7 +10524,7 @@ function touchReceiveDelayed(group: TouchGroup, channel: TouchChannel, occurred:
   if (!recipient || !touchRecord(group,channel,recipient,kind,{occurred,received,source:'late-sample',...jump})) return 'unavailable';
   return 'received';
 }
-function touchSeedGroup(id: string, date: string, channel: TouchChannel, success: number, behavior: number, {failure=0, unknown=0, quality='complete' as TouchQuality, time='10:00:00', jumpTarget=undefined as TouchTarget|undefined, jumpClicks=0, fallbackClicks=0} = {}): TouchGroup {
+function touchSeedGroup(id: string, date: string, channel: TouchChannel, success: number, behavior: number, {failure=0, unknown=0, quality='complete' as TouchQuality, time='10:00:00', jumpTarget=undefined as TouchTarget|undefined, jumpClicks=0} = {}): TouchGroup {
   const sentAt = date+' '+time;
   const occurred = time > '12:00:00' ? sentAt : date+' 12:00:00';
   const received = time > '12:10:00' ? sentAt : date+' 12:10:00';
@@ -10538,11 +10539,9 @@ function touchSeedGroup(id: string, date: string, channel: TouchChannel, success
   sends.slice(0,behavior).forEach(send=>touchRecord(group,channel,send,touchBehavior(channel),{occurred,received}));
   if (channel==='站内信' && !noNumbers) {
     if (jumpTarget && jumpClicks) sends.slice(-jumpClicks).forEach(send=>{
-      if (send.outcome==='success') touchRecord(group,'站内信',send,'inbox-jump',{occurred,received,target:jumpTarget,action:'卡片',jumpResult:'成功'});
+      if (send.outcome==='success') touchRecord(group,'站内信',send,'inbox-jump',{occurred,received,target:jumpTarget,action:'查看详情',jumpResult:'成功'});
     });
-    if (!jumpTarget && fallbackClicks) sends.slice(-fallbackClicks).forEach(send=>{
-      if (send.outcome==='success') touchRecord(group,'站内信',send,'inbox-jump',{occurred,received,target:'通用详情',action:'卡片',jumpResult:'成功'});
-    });
+
   }
   return group;
 }
@@ -10623,7 +10622,7 @@ function touchAutoLogical(plan: any, channel: TouchChannel): TouchGroup[] {
     if (plan.id==='AUTO-SCENE-12' && !isPush) {
       const mixed = [
         touchSeedGroup(key+'-xian-mixed-target',autoToday,'站内信',80,20,{jumpTarget:'有客App页面',jumpClicks:20}),
-        touchSeedGroup(key+'-xian-mixed-no-target',autoToday,'站内信',40,10,{fallbackClicks:10}),
+        touchSeedGroup(key+'-xian-mixed-no-target',autoToday,'站内信',40,10,{}),
       ];
       mixed.forEach(group=>group.city='西安');
       touchAuto.set(key, mixed);
@@ -10752,7 +10751,7 @@ function TouchDenied({onBack, isAuto=false}: {onBack:()=>void;isAuto?:boolean}) 
     <details><summary>原型演示工具 · 模拟权限</summary>{isAuto?<TouchAutoAccess/>:<TouchAccessTools/>}</details></section>;
 }
 
-function TouchExposure({group, send, onEvent}: {group:TouchGroup;send:TouchSend;onEvent:(msg:string)=>void}) {
+function TouchExposure({group, send, onEvent, onJump}: {group:TouchGroup;send:TouchSend;onEvent:(msg:string)=>void;onJump:()=>void}) {
   const viewport = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState('未进入视口');
@@ -10788,7 +10787,7 @@ function TouchExposure({group, send, onEvent}: {group:TouchGroup;send:TouchSend;
     </div>
     <div className="touch-app-viewport" ref={viewport} aria-label="站内信列表模拟视口" tabIndex={0}>
       <div className="touch-app-gap"/>
-      {!send.visibility&&<article ref={card} className={'touch-app-card '+(condition==='long'?'long':'')}><strong>平台服务通知</strong><p>您有新的服务事项，请前往有客App查看。</p></article>}
+      {!send.visibility&&<article ref={card} className={'touch-app-card '+(condition==='long'?'long':'')}><strong>平台服务通知</strong><p>您有新的服务事项，请前往有客App查看。</p>{group.jumpTarget&&<button type="button" className="touch-detail-link" onClick={onJump}>查看详情</button>}</article>}
       <div className="touch-app-gap"/>
     </div>
     {condition==='covered'&&<div className="touch-veil" aria-hidden="true">遮挡层</div>}
@@ -10798,7 +10797,6 @@ function TouchExposure({group, send, onEvent}: {group:TouchGroup;send:TouchSend;
 function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onAutoEvent}: any) {
   const [selection,setSelection] = useState('');
   const [notice,setNotice] = useState('');
-  const [jumpAction,setJumpAction] = useState<TouchJumpAction>('卡片');
   const [jumpReason,setJumpReason] = useState('目标校验失败');
   const samples: TouchGroup[] = isAuto ? groups.flatMap((group: TouchGroup)=>group.logical || []) : groups;
   const g = samples.find(group=>group.id===selection) || (isAuto && channel==='站内信'?samples.find(group=>group.jumpTarget):undefined) || samples[0];
@@ -10807,16 +10805,15 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
   const notify = (message: string) => {setNotice(message);onChange()};
   const jumpEvent = logical?.events.findLast(event=>event.kind==='inbox-jump' && event.message===send?.message);
   const simulateJump = (jumpResult: '成功'|'失败', replay=false, unresolved=false) => {
-    if (!logical || !send || send.visibility) return;
+    if (!logical || !send || send.visibility || !logical.jumpTarget) return;
     const recorded = touchRecord(logical,'站内信',send,'inbox-jump',replay&&jumpEvent?jumpEvent:{
-      target:logical.jumpTarget || '通用详情', action:jumpAction, jumpResult,
+      target:logical.jumpTarget, action:'查看详情', jumpResult,
       jumpReason: jumpResult==='失败'?jumpReason:undefined,
       identity:unresolved?undefined:send.identity,
     });
-    notify(!recorded?'同一次发送同身份同消息只计 1 次，跳转点击次数不变。':
-      unresolved?'已收到一条无法关联的跳转点击回执，跳转点击数据不完整。':
-      !logical.jumpTarget?'已记录兜底点击，该消息无跳转目标，不计入跳转点击次数。':
-      jumpResult==='失败'?'已收到一条站内信跳转点击失败回执，有效点击仍计入跳转点击次数。':'已收到一条站内信跳转点击回执，跳转点击次数已更新。');
+    notify(!recorded?'已统计过本次点击，次数不变。':
+      unresolved?'该点击暂无法关联到发送记录。':
+      jumpResult==='失败'?'目标页打开失败，点击已计入。':'查看详情点击已计入。');
   };
   const sample = (kind: TouchEvent['kind'], options?: Partial<TouchEvent>) => {
     if (!logical || !send) return;
@@ -10918,14 +10915,11 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       }}>补齐成功发送结果（重试成功）</ReachButton>
     </div>}
     {g&&send&&channel==='站内信'&&<>
-      <div className="touch-controls">
-        <ReachField label="模拟点击方式"><select value={jumpAction} onChange={e=>setJumpAction(e.target.value as TouchJumpAction)}><option>卡片</option><option>查看详情</option><option>点按全文</option></select></ReachField>
+      {logical.jumpTarget&&<div className="touch-controls">
         <ReachField label="模拟失败类型"><select value={jumpReason} onChange={e=>setJumpReason(e.target.value)}><option>目标校验失败</option><option>目标不可用</option><option>无访问权限</option></select></ReachField>
-        <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('成功')}>模拟点击跳转引导页</ReachButton>
         <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('失败')}>模拟跳转失败</ReachButton>
         <ReachButton disabled={!jumpEvent||!!send.visibility} onClick={()=>simulateJump('成功',true)}>重复点击跳转</ReachButton>
-        {!logical.jumpTarget&&<ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('成功')}>模拟无跳转目标兜底点击</ReachButton>}
-      </div>
+      </div>}
       {logical.jumpTarget&&<div className="touch-controls">
         <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('成功',false,true)}>模拟跳转回执无法关联</ReachButton>
         <ReachButton onClick={()=>{logical.jumpQuality='pending';notify('跳转点击统计尚未就绪，站内信查看独立保留。')}}>模拟跳转点击未就绪</ReachButton>
@@ -10952,7 +10946,7 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
           notify(exposure?'已重放已采集的查看回执，站内信查看次数不变。':'当前尚无查看回执。');
         }}>重放曝光回执</ReachButton>
       </div>
-      <TouchExposure key={send.message} group={logical} send={send} onEvent={notify}/>
+      <TouchExposure key={send.message} group={logical} send={send} onEvent={notify} onJump={()=>simulateJump('成功')}/>
     </>}
     <p className="touch-feedback" role="status">{notice}</p>
   </details>;
