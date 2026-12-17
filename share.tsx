@@ -10390,11 +10390,11 @@ function App() {
 // Touch receipt prototype. All records, feedback and access controls below are simulated.
 type TouchChannel = 'App Push' | '站内信';
 type TouchQuality = 'complete' | 'history' | 'pending' | 'receipt' | 'coverage' | 'outage' | 'prelaunch';
-type TouchTarget = '有客App页面' | 'H5' | '微信小程序' | '通用详情' | '业务页';
-type TouchJumpAction = '查看详情';
+type TouchTarget = '有客App页面' | 'H5' | '微信小程序' | '通用详情' | '业务页' | '消息全文';
+type TouchJumpAction = '查看详情' | '查看全文';
 type TouchSend = { identity: string; message: string; outcome: 'success' | 'failed' | 'unknown'; visibility?: 'hidden' | 'deleted' | 'inactive' };
 type TouchEvent = { message: string; identity?: string; kind: 'click' | 'exposure' | 'inbox-jump' | 'auto-read' | 'pv' | 'preload' | 'unavailable'; occurred: string; received: string; device?: string; source?: 'late-sample'; target?: TouchTarget; action?: TouchJumpAction; jumpResult?: '成功' | '失败'; jumpReason?: string };
-type TouchGroup = { id: string; city?: string; logical?: TouchGroup[]; sentAt: string; lastReceivedAt?: string; quality: TouchQuality; qualityHint?: string; jumpTarget?: TouchTarget; jumpQuality?: TouchQuality; hasPrelaunch?: boolean; sends: TouchSend[]; events: TouchEvent[] };
+type TouchGroup = { id: string; city?: string; logical?: TouchGroup[]; sentAt: string; lastReceivedAt?: string; quality: TouchQuality; qualityHint?: string; jumpTarget?: TouchTarget; fullTextJump?: boolean; jumpQuality?: TouchQuality; hasPrelaunch?: boolean; sends: TouchSend[]; events: TouchEvent[] };
 const touchManual = new Map<string, TouchGroup[]>();
 const touchAuto = new Map<string, TouchGroup[]>();
 const autoCoverageGaps = new Set<string>();
@@ -10419,6 +10419,11 @@ const touchCanRead = (city: string) => {
 };
 const touchBehavior = (channel: TouchChannel) => channel === 'App Push' ? 'click' : 'exposure';
 const touchNumber = (n: number) => n.toLocaleString('zh-CN');
+const touchHasJump = (group: TouchGroup) => !!(group.jumpTarget || group.fullTextJump);
+const touchValidJump = (group: TouchGroup, event: Partial<TouchEvent>) =>
+  event.action==='查看全文' ? !!group.fullTextJump && event.target==='消息全文' :
+  event.action==='查看详情' && !!group.jumpTarget && event.target===group.jumpTarget;
+
 const touchParts = (g: TouchGroup, channel: TouchChannel) => {
   if (g.logical) {
     return g.logical.map(logical=>touchParts(logical,channel)).reduce((total,item)=>({
@@ -10434,14 +10439,14 @@ const touchParts = (g: TouchGroup, channel: TouchChannel) => {
   const matched = new Map(g.sends.map(s => [s.message, s]));
   const acted = new Set<string>();
   const jumps = new Set<string>();
-  const hasJumpTarget = channel==='站内信' && !!g.jumpTarget;
+  const hasJumpTarget = channel==='站内信' && touchHasJump(g);
   let unresolved = false;
   let jumpUnresolved = false;
   for (const event of g.events) {
     const isJump = event.kind==='inbox-jump' && hasJumpTarget;
     if (!isJump && event.kind!==touchBehavior(channel)) continue;
     const send = matched.get(event.message);
-    if (!send || send.identity!==event.identity || (isJump && event.target!==g.jumpTarget)) {
+    if (!send || send.identity!==event.identity || (isJump && !touchValidJump(g,event))) {
       if (isJump) jumpUnresolved=true;
       else unresolved=true;
     } else if (successful.has(send.identity)) {
@@ -10465,7 +10470,7 @@ function touchLatestReceipt(groups: TouchGroup[]) {
   return groups.map(group=>group.lastReceivedAt).filter(Boolean).sort().at(-1);
 }
 function touchCumulativeGroup(id: string, groups: TouchGroup[], channel: TouchChannel): TouchGroup {
-  const jumpList = channel==='站内信' ? groups.filter(g=>!!g.jumpTarget).map(g=>g.jumpQuality || (g.quality==='history'||g.quality==='pending'||g.quality==='receipt'||g.quality==='prelaunch'?g.quality:'complete')) : [];
+  const jumpList = channel==='站内信' ? groups.filter(g=>touchHasJump(g)).map(g=>g.jumpQuality || (g.quality==='history'||g.quality==='pending'||g.quality==='receipt'||g.quality==='prelaunch'?g.quality:'complete')) : [];
   const jumpQuality = jumpList.length ? touchCombineQuality(jumpList) : undefined;
   const qualityGroups = groups.filter(g=>g.quality!=='prelaunch');
   const quality = qualityGroups.length ? touchCombineQuality(qualityGroups.map(g=>g.quality)) : 'prelaunch';
@@ -10483,7 +10488,7 @@ function touchAcceptReceivedAt(group: TouchGroup, receivedAt: string) {
   if (!group.lastReceivedAt || receivedAt>group.lastReceivedAt) group.lastReceivedAt=receivedAt;
 }
 function touchCountedKind(group: TouchGroup, channel: TouchChannel, event: TouchEvent) {
-  return event.kind===touchBehavior(channel) || (channel==='站内信' && event.kind==='inbox-jump' && !!group.jumpTarget && event.target===group.jumpTarget);
+  return event.kind===touchBehavior(channel) || (channel==='站内信' && event.kind==='inbox-jump' && touchValidJump(group,event));
 }
 function touchUpdateSend(group: TouchGroup, channel: TouchChannel, send: TouchSend, outcome: TouchSend['outcome'], receivedAt = touchNextSampleTime(group)) {
   if (send.outcome===outcome) return false;
@@ -10500,7 +10505,7 @@ function touchUpdateSend(group: TouchGroup, channel: TouchChannel, send: TouchSe
 }
 function touchRecord(group: TouchGroup, channel: TouchChannel, send: TouchSend, kind: TouchEvent['kind'] = touchBehavior(channel), options: Partial<TouchEvent> = {}) {
   if ((kind==='exposure'||kind==='inbox-jump') && send.visibility) return false;
-  if (kind==='inbox-jump' && (!group.jumpTarget || options.action!=='查看详情')) return false;
+  if (kind==='inbox-jump' && !touchValidJump(group,options)) return false;
   const received = options.received || touchNextSampleTime(group);
   const event = {message:send.message,identity:send.identity,kind,...options,occurred:options.occurred||received,received};
   if (group.events.some(prior=>prior.message===event.message&&prior.identity===event.identity&&prior.kind===event.kind)) return false;
@@ -10511,7 +10516,7 @@ function touchRecord(group: TouchGroup, channel: TouchChannel, send: TouchSend, 
   return true;
 }
 function touchReceiveDelayed(group: TouchGroup, channel: TouchChannel, occurred: string, received: string, kind: TouchEvent['kind'] = touchBehavior(channel)) {
-  if (kind==='inbox-jump' && !group.jumpTarget) return 'unavailable';
+  if (kind==='inbox-jump' && !touchHasJump(group)) return 'unavailable';
   const previous = group.events.find(event=>event.kind===kind&&event.source==='late-sample');
   if (previous) {
     const recipient = group.sends.find(send=>send.message===previous.message);
@@ -10520,11 +10525,11 @@ function touchReceiveDelayed(group: TouchGroup, channel: TouchChannel, occurred:
   }
   const recipient = [...group.sends].reverse().find(send=>
     send.outcome==='success' && !send.visibility && !group.events.some(event=>event.kind===kind&&event.message===send.message));
-  const jump = kind==='inbox-jump'?{target:group.jumpTarget,action:'查看详情' as const,jumpResult:'成功' as const}:{};
+  const jump = kind==='inbox-jump'?{target:group.jumpTarget || '消息全文',action:(group.jumpTarget?'查看详情':'查看全文') as TouchJumpAction,jumpResult:'成功' as const}:{};
   if (!recipient || !touchRecord(group,channel,recipient,kind,{occurred,received,source:'late-sample',...jump})) return 'unavailable';
   return 'received';
 }
-function touchSeedGroup(id: string, date: string, channel: TouchChannel, success: number, behavior: number, {failure=0, unknown=0, quality='complete' as TouchQuality, time='10:00:00', jumpTarget=undefined as TouchTarget|undefined, jumpClicks=0} = {}): TouchGroup {
+function touchSeedGroup(id: string, date: string, channel: TouchChannel, success: number, behavior: number, {failure=0, unknown=0, quality='complete' as TouchQuality, time='10:00:00', jumpTarget=undefined as TouchTarget|undefined, fullTextJump=false, jumpClicks=0} = {}): TouchGroup {
   const sentAt = date+' '+time;
   const occurred = time > '12:00:00' ? sentAt : date+' 12:00:00';
   const received = time > '12:10:00' ? sentAt : date+' 12:10:00';
@@ -10533,7 +10538,7 @@ function touchSeedGroup(id: string, date: string, channel: TouchChannel, success
     message: id + '-' + (i+1),
     outcome: i < success ? 'success' : i < success+failure ? 'failed' : 'unknown',
   }));
-  const group: TouchGroup = {id,sentAt,quality,sends,events:[],jumpTarget};
+  const group: TouchGroup = {id,sentAt,quality,sends,events:[],jumpTarget,fullTextJump};
   const noNumbers = quality==='history' || quality==='pending' || quality==='receipt' || quality==='prelaunch';
   if ((success || failure) && !noNumbers) touchAcceptReceivedAt(group,sentAt);
   sends.slice(0,behavior).forEach(send=>touchRecord(group,channel,send,touchBehavior(channel),{occurred,received}));
@@ -10549,7 +10554,7 @@ function touchSeedManual() {
   const date = touchDate;
   const models: { suffix: number; name: string; channel: TouchChannel; groups: TouchGroup[]; status?: string; periodic?: boolean }[] = [
     {suffix: 986, name:'房源上传完成', channel:'App Push', groups:[touchSeedGroup('P-1215',date,'App Push',80,20,{failure:15,unknown:5})]},
-    {suffix: 985, name:'房源上传完成', channel:'站内信', status:'推送中', groups:[touchSeedGroup('I-1215',date,'站内信',80,19,{unknown:2,jumpTarget:'有客App页面'})]},
+    {suffix: 985, name:'房源上传完成', channel:'站内信', status:'推送中', groups:[touchSeedGroup('I-1215',date,'站内信',80,19,{unknown:2,jumpTarget:'有客App页面',fullTextJump:true})]},
     {suffix: 984, name:'周期通知 · 发送效果对比', channel:'App Push', periodic:true, groups:[touchSeedGroup('P-1215-1',date,'App Push',2,1,{failure:1}),touchSeedGroup('P-1216-1','2026-12-16','App Push',10,9)]},
     {suffix: 983, name:'定时公告 · 待执行', channel:'站内信', status:'待执行', groups:[]},
     {suffix: 9821, name:'通知统计 · 数据未接入', channel:'站内信', groups:[touchSeedGroup('S-1210',date,'站内信',8,0,{quality:'history'})]},
@@ -10560,6 +10565,7 @@ function touchSeedManual() {
     {suffix: 9826, name:'通知统计 · 完整零反馈', channel:'站内信', groups:[touchSeedGroup('S-1215',date,'站内信',8,0)]},
     {suffix: 9827, name:'通知统计 · 身份级发送结果缺失', channel:'站内信', groups:[touchSeedGroup('S-1216',date,'站内信',8,0,{quality:'receipt',jumpTarget:'有客App页面'})]},
     {suffix: 9828, name:'通知统计 · 上线前历史发送', channel:'站内信', groups:[touchSeedGroup('S-1217',date,'站内信',8,0,{quality:'prelaunch'})]},
+    {suffix: 980, name:'仅查看全文 · 无业务目标', channel:'站内信', groups:[touchSeedGroup('I-FULLTEXT',date,'站内信',8,0,{fullTextJump:true})]},
     {suffix: 981, name:'零成功待补 · 跳转点击样例', channel:'站内信', status:'推送中', groups:[touchSeedGroup('I-ZERO',date,'站内信',0,0,{failure:8,jumpTarget:'有客App页面'})]},
   ];
   const push = models[0].groups[0];
@@ -10751,7 +10757,7 @@ function TouchDenied({onBack, isAuto=false}: {onBack:()=>void;isAuto?:boolean}) 
     <details><summary>原型演示工具 · 模拟权限</summary>{isAuto?<TouchAutoAccess/>:<TouchAccessTools/>}</details></section>;
 }
 
-function TouchExposure({group, send, onEvent, onJump}: {group:TouchGroup;send:TouchSend;onEvent:(msg:string)=>void;onJump:()=>void}) {
+function TouchExposure({group, send, onEvent, onJump}: {group:TouchGroup;send:TouchSend;onEvent:(msg:string)=>void;onJump:(action:TouchJumpAction)=>void}) {
   const viewport = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState('未进入视口');
@@ -10787,7 +10793,7 @@ function TouchExposure({group, send, onEvent, onJump}: {group:TouchGroup;send:To
     </div>
     <div className="touch-app-viewport" ref={viewport} aria-label="站内信列表模拟视口" tabIndex={0}>
       <div className="touch-app-gap"/>
-      {!send.visibility&&<article ref={card} className={'touch-app-card '+(condition==='long'?'long':'')}><strong>平台服务通知</strong><p>您有新的服务事项，请前往有客App查看。</p>{group.jumpTarget&&<button type="button" className="touch-detail-link" onClick={onJump}>查看详情</button>}</article>}
+      {!send.visibility&&<article ref={card} className={'touch-app-card '+(condition==='long'?'long':'')}><strong>平台服务通知</strong><p>您有新的服务事项，请前往有客App查看。</p>{group.jumpTarget&&<button type="button" className="touch-detail-link" onClick={()=>onJump('查看详情')}>查看详情</button>}{group.fullTextJump&&<button type="button" className="touch-detail-link" style={{marginLeft:group.jumpTarget?16:0}} onClick={()=>onJump('查看全文')}>查看全文</button>}</article>}
       <div className="touch-app-gap"/>
     </div>
     {condition==='covered'&&<div className="touch-veil" aria-hidden="true">遮挡层</div>}
@@ -10798,22 +10804,24 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
   const [selection,setSelection] = useState('');
   const [notice,setNotice] = useState('');
   const [jumpReason,setJumpReason] = useState('目标校验失败');
+  const [jumpAction,setJumpAction] = useState<TouchJumpAction>('查看详情');
+  const [jumpPage,setJumpPage] = useState('');
   const samples: TouchGroup[] = isAuto ? groups.flatMap((group: TouchGroup)=>group.logical || []) : groups;
   const g = samples.find(group=>group.id===selection) || (isAuto && channel==='站内信'?samples.find(group=>group.jumpTarget):undefined) || samples[0];
   const logical = g;
   const send = isAuto ? logical?.sends.at(-1) : (logical?.sends[19] || [...(logical?.sends||[])].reverse().find(s=>s.outcome==='success') || logical?.sends.at(-1));
   const notify = (message: string) => {setNotice(message);onChange()};
   const jumpEvent = logical?.events.findLast(event=>event.kind==='inbox-jump' && event.message===send?.message);
-  const simulateJump = (jumpResult: '成功'|'失败', replay=false, unresolved=false) => {
-    if (!logical || !send || send.visibility || !logical.jumpTarget) return;
+  const simulateJump = (jumpResult: '成功'|'失败', replay=false, unresolved=false, action:TouchJumpAction=(logical?.fullTextJump && (jumpAction==='查看全文'||!logical.jumpTarget)?'查看全文':'查看详情')) => {
+    if (!logical || !send || send.visibility || !touchHasJump(logical)) return;
     const recorded = touchRecord(logical,'站内信',send,'inbox-jump',replay&&jumpEvent?jumpEvent:{
-      target:logical.jumpTarget, action:'查看详情', jumpResult,
+      target:action==='查看全文'?'消息全文':logical.jumpTarget, action, jumpResult,
       jumpReason: jumpResult==='失败'?jumpReason:undefined,
       identity:unresolved?undefined:send.identity,
     });
     notify(!recorded?'已统计过本次点击，次数不变。':
       unresolved?'该点击暂无法关联到发送记录。':
-      jumpResult==='失败'?'目标页打开失败，点击已计入。':'查看详情点击已计入。');
+      jumpResult==='失败'?'目标页打开失败，点击已计入。':action+'点击已计入。');
   };
   const sample = (kind: TouchEvent['kind'], options?: Partial<TouchEvent>) => {
     if (!logical || !send) return;
@@ -10915,12 +10923,13 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
       }}>补齐成功发送结果（重试成功）</ReachButton>
     </div>}
     {g&&send&&channel==='站内信'&&<>
-      {logical.jumpTarget&&<div className="touch-controls">
+      {touchHasJump(logical)&&<div className="touch-controls">
+        <ReachField label="模拟点击入口"><select value={logical.fullTextJump && (jumpAction==='查看全文'||!logical.jumpTarget)?'查看全文':'查看详情'} onChange={e=>setJumpAction(e.target.value as TouchJumpAction)}>{logical.jumpTarget&&<option>查看详情</option>}{logical.fullTextJump&&<option>查看全文</option>}</select></ReachField>
         <ReachField label="模拟失败类型"><select value={jumpReason} onChange={e=>setJumpReason(e.target.value)}><option>目标校验失败</option><option>目标不可用</option><option>无访问权限</option></select></ReachField>
         <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('失败')}>模拟跳转失败</ReachButton>
         <ReachButton disabled={!jumpEvent||!!send.visibility} onClick={()=>simulateJump('成功',true)}>重复点击跳转</ReachButton>
       </div>}
-      {logical.jumpTarget&&<div className="touch-controls">
+      {touchHasJump(logical)&&<div className="touch-controls">
         <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('成功',false,true)}>模拟跳转回执无法关联</ReachButton>
         <ReachButton onClick={()=>{logical.jumpQuality='pending';notify('跳转点击统计尚未就绪，站内信查看独立保留。')}}>模拟跳转点击未就绪</ReachButton>
         <ReachButton onClick={()=>{logical.jumpQuality='coverage';notify('跳转点击回执覆盖不完整，站内信查看独立保留。')}}>模拟跳转点击覆盖不足</ReachButton>
@@ -10946,8 +10955,9 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
           notify(exposure?'已重放已采集的查看回执，站内信查看次数不变。':'当前尚无查看回执。');
         }}>重放曝光回执</ReachButton>
       </div>
-      <TouchExposure key={send.message} group={logical} send={send} onEvent={notify} onJump={()=>simulateJump('成功')}/>
+      <TouchExposure key={send.message} group={logical} send={send} onEvent={notify} onJump={action=>{simulateJump('成功',false,false,action);setJumpPage(action==='查看全文'?'消息全文':'目标页面')}}/>
     </>}
+    {jumpPage&&<AutoDialog title={jumpPage} onClose={()=>setJumpPage('')}><header className="au-dialog-header"><h2>{jumpPage}</h2></header><div className="au-confirm-body"><strong>平台服务通知</strong><p>{jumpPage==='消息全文'?'您有新的服务事项，请前往有客App查看。本页展示该条站内信的完整内容。':'已打开该消息配置的目标页面。'}</p></div><footer className="au-dialog-footer"><ReachButton onClick={()=>setJumpPage('')}>返回站内信</ReachButton></footer></AutoDialog>}
     <p className="touch-feedback" role="status">{notice}</p>
   </details>;
 }
@@ -10997,7 +11007,7 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
     else if (g.quality==='coverage' || g.quality==='outage') hints.push('反馈次数 —：数据不完整');
     else if (counts.unresolved) hints.push('反馈次数 —：部分回执无法关联');
     if (station && jump) {
-      if (jump.status==='no-target') hints.push('跳转点击 —：无跳转目标');
+      if (jump.status==='no-target') hints.push('跳转点击 —：无跳转入口');
       else if ((jump.status==='unavailable' || jump.status==='gap') && g.quality==='complete' && !counts.unresolved && !partial) hints.push(`跳转点击 —：${jump.status==='unavailable'?'数据未就绪':'数据不完整'}`);
     }
     if (g.hasPrelaunch && g.quality!=='prelaunch') hints.push('反馈数据自上线起统计，历史发送不追溯');
