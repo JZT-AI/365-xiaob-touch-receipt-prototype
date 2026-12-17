@@ -10419,9 +10419,8 @@ const touchCanRead = (city: string) => {
 };
 const touchBehavior = (channel: TouchChannel) => channel === 'App Push' ? 'click' : 'exposure';
 const touchNumber = (n: number) => n.toLocaleString('zh-CN');
-const touchHasJump = (group: TouchGroup) => !!(group.jumpTarget || group.fullTextJump);
+const touchHasJump = (group: TouchGroup) => !!group.jumpTarget;
 const touchValidJump = (group: TouchGroup, event: Partial<TouchEvent>) =>
-  event.action==='查看全文' ? !!group.fullTextJump && event.target==='消息全文' :
   event.action==='查看详情' && !!group.jumpTarget && event.target===group.jumpTarget;
 
 const touchParts = (g: TouchGroup, channel: TouchChannel) => {
@@ -10525,7 +10524,7 @@ function touchReceiveDelayed(group: TouchGroup, channel: TouchChannel, occurred:
   }
   const recipient = [...group.sends].reverse().find(send=>
     send.outcome==='success' && !send.visibility && !group.events.some(event=>event.kind===kind&&event.message===send.message));
-  const jump = kind==='inbox-jump'?{target:group.jumpTarget || '消息全文',action:(group.jumpTarget?'查看详情':'查看全文') as TouchJumpAction,jumpResult:'成功' as const}:{};
+  const jump = kind==='inbox-jump'?{target:group.jumpTarget,action:'查看详情' as TouchJumpAction,jumpResult:'成功' as const}:{};
   if (!recipient || !touchRecord(group,channel,recipient,kind,{occurred,received,source:'late-sample',...jump})) return 'unavailable';
   return 'received';
 }
@@ -10804,7 +10803,6 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
   const [selection,setSelection] = useState('');
   const [notice,setNotice] = useState('');
   const [jumpReason,setJumpReason] = useState('目标校验失败');
-  const [jumpAction,setJumpAction] = useState<TouchJumpAction>('查看详情');
   const [jumpPage,setJumpPage] = useState('');
   const samples: TouchGroup[] = isAuto ? groups.flatMap((group: TouchGroup)=>group.logical || []) : groups;
   const g = samples.find(group=>group.id===selection) || (isAuto && channel==='站内信'?samples.find(group=>group.jumpTarget):undefined) || samples[0];
@@ -10812,8 +10810,10 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
   const send = isAuto ? logical?.sends.at(-1) : (logical?.sends[19] || [...(logical?.sends||[])].reverse().find(s=>s.outcome==='success') || logical?.sends.at(-1));
   const notify = (message: string) => {setNotice(message);onChange()};
   const jumpEvent = logical?.events.findLast(event=>event.kind==='inbox-jump' && event.message===send?.message);
-  const simulateJump = (jumpResult: '成功'|'失败', replay=false, unresolved=false, action:TouchJumpAction=(logical?.fullTextJump && (jumpAction==='查看全文'||!logical.jumpTarget)?'查看全文':'查看详情')) => {
-    if (!logical || !send || send.visibility || !touchHasJump(logical)) return;
+  const simulateJump = (jumpResult: '成功'|'失败', replay=false, unresolved=false, action:TouchJumpAction='查看详情') => {
+    if (!logical || !send || send.visibility) return;
+    if (action==='查看全文') {notify('已打开消息全文，跳转点击次数不变。');return;}
+    if (!touchHasJump(logical)) return;
     const recorded = touchRecord(logical,'站内信',send,'inbox-jump',replay&&jumpEvent?jumpEvent:{
       target:action==='查看全文'?'消息全文':logical.jumpTarget, action, jumpResult,
       jumpReason: jumpResult==='失败'?jumpReason:undefined,
@@ -10924,7 +10924,6 @@ function TouchDemo({groups, channel, task, isAuto, onChange, onFault, fault, onA
     </div>}
     {g&&send&&channel==='站内信'&&<>
       {touchHasJump(logical)&&<div className="touch-controls">
-        <ReachField label="模拟点击入口"><select value={logical.fullTextJump && (jumpAction==='查看全文'||!logical.jumpTarget)?'查看全文':'查看详情'} onChange={e=>setJumpAction(e.target.value as TouchJumpAction)}>{logical.jumpTarget&&<option>查看详情</option>}{logical.fullTextJump&&<option>查看全文</option>}</select></ReachField>
         <ReachField label="模拟失败类型"><select value={jumpReason} onChange={e=>setJumpReason(e.target.value)}><option>目标校验失败</option><option>目标不可用</option><option>无访问权限</option></select></ReachField>
         <ReachButton disabled={!!send.visibility} onClick={()=>simulateJump('失败')}>模拟跳转失败</ReachButton>
         <ReachButton disabled={!jumpEvent||!!send.visibility} onClick={()=>simulateJump('成功',true)}>重复点击跳转</ReachButton>
@@ -11007,7 +11006,7 @@ function TouchResults({task, city, channel, groups, isAuto=false, onAutoEvent, o
     else if (g.quality==='coverage' || g.quality==='outage') hints.push('反馈次数 —：数据不完整');
     else if (counts.unresolved) hints.push('反馈次数 —：部分回执无法关联');
     if (station && jump) {
-      if (jump.status==='no-target') hints.push('跳转点击 —：无跳转入口');
+      if (jump.status==='no-target') hints.push('跳转点击 —：无跳转目标');
       else if ((jump.status==='unavailable' || jump.status==='gap') && g.quality==='complete' && !counts.unresolved && !partial) hints.push(`跳转点击 —：${jump.status==='unavailable'?'数据未就绪':'数据不完整'}`);
     }
     if (g.hasPrelaunch && g.quality!=='prelaunch') hints.push('反馈数据自上线起统计，历史发送不追溯');
